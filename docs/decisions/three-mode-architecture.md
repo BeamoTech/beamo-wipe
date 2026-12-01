@@ -114,6 +114,9 @@ Source: the record's baseline rules (Common prompts) and `AGENTS.md`.
 > [refs-199-208-decisions.md](refs-199-208-decisions.md). D5: keep Option A.
 > D6: `/tmp` plus a separate USB only. D9: signed and manual, never during a
 > journey. D10: none. D1-D4, D7, D8, D11 and §4 are still open (Jack).
+> Ref 205 (refurbisher workflow, not in the §7 table) was decided the same
+> day as design only, after Ref 200: see
+> [refurbisher-workflow.md](refurbisher-workflow.md).
 
 | ID | Decision | Options | Recommendation |
 |---|---|---|---|

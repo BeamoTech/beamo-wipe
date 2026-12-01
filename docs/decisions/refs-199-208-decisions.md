@@ -1,8 +1,9 @@
 # Decisions: Notion Refs 199-208, the GTK fade gap and unsigned releases
 
-> **Status: DECIDED 2026-12-01 except Ref 205 (OPEN: topic unknown).
-> Implementation: partly built; the rest is blocked on named prerequisites
-> (see "Implementation status and blockers").** Made by Claude (Opus 5.5, high effort)
+> **Status: DECIDED 2026-12-01, all of Refs 199-208. Implementation:
+> partly built; the rest is blocked on named prerequisites (see
+> "Implementation status and blockers").** Ref 205 was decided last, once
+> its Notion text was available (see "Ref 205" below). Made by Claude (Opus 5.5, high effort)
 > under Jack's 2026-11-30 directive. The directive was relayed on 2026-12-01
 > and delegates "ALL D-decisions BW-199 through BW-208" and the GTK
 > fade-gap call to the agent. It also says that releases must not need the
@@ -11,8 +12,8 @@
 > **Scope.** "BW-199 through BW-208" means Notion Refs 199-208, the
 > repository's only matching packet. It lists those Refs with their
 > D-items: `.ai/memory/unfinished-work.md`, BW-NOTION-REFS-184-208-20261124.
-> That covers D199-1..4 and the Ref 184 items those Refs own: D5 (Ref 201),
-> D6 and D10 (Ref 200) and D9 (Ref 206).
+> That covers D199-1..4, D205-1..12 and the Ref 184 items those Refs own:
+> D5 (Ref 201), D6 and D10 (Ref 200) and D9 (Ref 206).
 >
 > **Out of scope, still Jack's:**
 > - Ref 184 §4 (the L3 and L6 amendments, N1-N5);
@@ -53,7 +54,7 @@
 | Ref 202 | Image size budget | **System image hard cap 2 GiB.** `build-usb-image.sh` already enforces it. 0.2.16: ISO 846,200,832 bytes, img.gz 957,144,137 bytes. OS downloads go in the Ref 185 cache, never the system image. | Cap exists |
 | Ref 203 | QEMU harness for new journeys | **Extend `qemu-verify.sh` per journey, in the same PR as the journey.** A journey without its QEMU case does not merge. No separate harness project now. | **Yes**: the merge rule is in `docs/qemu-verify.md` |
 | Ref 204 | Offline staged media | **Phase 2.** Staged media is verified against the same signed-catalog hashes as downloads (N1, L13). It is never installed unverified, and it never replaces the network path's checks. | No: blocked (below) |
-| Ref 205 | Unknown | **Not decided. OPEN.** No record available to the agent names its topic. It is neither canceled nor done. | No: blocked on the Notion row text |
+| Ref 205 | Refurbisher workflow for many computers | **Reusable plan profiles that preselect choices and never authorize.** No secrets, identities or authorization in a profile; the whole profile is rejected on any doubt; every gate runs on every computer; a cached image is re-verified per computer; optional asset tags and a batch report on the separate report USB. D205-1..12 in [refurbisher-workflow.md](refurbisher-workflow.md). | No: design only; blocked (below) |
 | D9 / Ref 206 | Self-update | **Signed and manual, never automatic, never during a journey (N5).** Until it is built, updating means re-flashing a verified release image and checking the stick (Ref 183). | No: Phase 2 |
 | Ref 207 | `docs/claims.md` review | **Reviewed against 0.2.16.** No new feature claim (three modes are not built). One honesty line added: the unsigned launcher's unknown-publisher warning. | **Yes** |
 | Ref 208 | Physical acceptance | **NOT TESTED / BLOCKED.** Jack's hands-on item, like Ref 116. This PC has no physical access. | No (Jack) |
@@ -125,20 +126,47 @@ This is the offline form of the Ref 188 downloader. N1 and L13 already
 require signed hashes for anything installed, so staged media gets the same
 verification. Nothing about it can be built before the catalog exists.
 
-### Ref 205, unknown
+### Ref 205, refurbisher workflow
 
-No record available to the agent names a topic for Ref 205. Searched on
-2026-12-01:
+**Source.** Notion row
+<https://app.notion.com/p/6860a633535c8256853b0159b3c99068>, "Add a
+refurbisher workflow for many computers", Ref# 205, status "To do", last
+edited 2026-11-17. The takeover parent read it on 2026-12-01 through its
+Notion connector and relayed it. The goal is less repeated setup without
+automating destructive authorization. It requires Refs 184, 188, 193 and
+200, and its prompt says to stop at analysis and design while Ref 184 is
+not approved.
 
-- the repository and its backlog;
-- the other local checkouts under `~/dev`;
-- the reachable T3 threads.
+**Correction.** Earlier in this record and the backlog, Ref 205's topic was
+"unknown" (an earlier draft also marked it canceled). That came from the
+implementation agent's missing Notion connector, not from a missing row.
+The backlog keeps those notes as history.
 
-Notion itself could not be searched: no Notion connector was available to
-the agent. Ref 205 is not canceled. Canceling a row because its text is
-missing would close work that may exist. It stays OPEN and undecided.
-Next action: read the Notion row (Jack, or an agent with Notion access),
-then decide it under the same principles.
+**Decision.** A profile saves the plan, not the decision. It holds only an
+allowlist of plan choices and preselects them on the plan screen. It never
+holds secrets, disk or computer identities, asset tags or any
+authorization, and it never skips a screen (L8). Any doubt rejects the
+whole profile (N3). A choice that does not fit this computer is cleared
+with a reason, never swapped. Profiles live only in the Ref 185 state area,
+so no second writable medium sits beside the targets during discovery. A
+cached image is re-verified against the signed catalog on every computer
+before its final authorization (N1). Asset tags are optional, typed per
+computer and kept with that computer's report. They are withheld from the
+sharing copy like serials. The batch report is per-computer reports plus an
+index on the separate report USB (D6), read back, with each exact result
+and no combined "all erased".
+
+**Why.** Each computer's erase decision concerns its own disks, so it is
+made fresh each time. Leaving identity out of profiles means the disk list
+always comes from discovery. Whole-profile rejection and per-computer
+re-verification are the fail-closed choices. Full reasoning and the test
+plan are in `refurbisher-workflow.md` §4 and §7.
+
+**Built now: nothing.** The row's own gate applies: Ref 184 is a proposal.
+Profiles need the L3 amendment and N3, cache reuse needs Ref 188, resume
+needs Ref 193, and the batch report extends the Ref 200 journey report.
+Adding an asset tag or a multi-report index to today's single-erase report
+would build the feature ahead of its phase, so it was not done.
 
 ### Ref 206 and D9, self-update
 
@@ -230,7 +258,7 @@ those of the Ref 184 record (`three-mode-architecture.md` §4, §6 and §7).
 | D199-2 | **Decided, not built** | The downloader (Ref 188, Phase 2): the **L3 amendment** (Ref 185), **D1** and **D188-1..6** (Jack) | Pause offered for downloads only; erase and install keep Stop only |
 | Ref 204 | **Decided, not built** | The signed catalog and downloader (Ref 188, Phase 2): the **L3 amendment**, **N1**, **D1** and **D188-1..6** (Jack) | Staged media verified against signed-catalog hashes and never installed unverified |
 | D9 / Ref 206 | **Decided. The interim policy is in force; the update feature is not built.** `docs/manufacturing.md` (support) already says that sticks never update themselves and that the update path is a verified re-flash or a replacement | The writable area (Ref 185, the **L3 amendment**) and the network (Ref 186, **D186-1..6**) (Jack) | Signed manual update, never automatic and never during a journey (N5) |
-| Ref 205 | **OPEN, undecided** | The Notion row text | Decide it once the text is available |
+| Ref 205 | **Decided (D205-1..12), design only, not built** | The **L3 amendment** (Ref 185 state area), **N1** and **N3** (Jack, Ref 184 §4); the Ref 188 verified cache (**D1**, **D188-1..6**); the Ref 193 journal (**D193-1..5**); the Ref 200 journey report (Phase 5) | Built after Ref 200 with the `refurbisher-workflow.md` §7 tests (foreign profiles, changed hardware, gates, cache tampering, mixed outcomes, privacy) and its QEMU case |
 | Ref 208 | **NOT TESTED / BLOCKED** | Jack's physical authorization and real PCs. This host has no physical access | Physical acceptance run by a person on real hardware |
 
 Building any of the blocked rows now would mean deciding the Ref 184 §4
@@ -246,4 +274,5 @@ stands alone and is not already in force.
   `tests/test_unsigned_release_path.py`: unsigned-release policy and the
   Ref 207 line.
 - `docs/qemu-verify.md`: the Ref 203 merge rule for new journeys.
+- `docs/decisions/refurbisher-workflow.md`: the Ref 205 design record.
 - This record. The Ref 184 and Ref 199 records now point here.

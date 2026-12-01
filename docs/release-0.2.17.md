@@ -17,13 +17,13 @@ never holds a release (see
 The release's own signatures are unchanged: the signed manifest, download
 inventory and offline stick check.
 
-Notion Refs 199-204 and 206-208 are decided and recorded in
+Notion Refs 199-208 are decided and recorded in
 [the decision record](https://github.com/BeamoTech/beamo-wipe/blob/v0.2.17/docs/decisions/refs-199-208-decisions.md).
 They cover the journey timeline, report storage, no telemetry, the SSD
 firmware erase choice, the image size budget, the QEMU harness approach,
-offline media, self-update, the claims review and physical acceptance. Ref
-205 is still open because its topic is not known. These are decisions, not
-features. The three-mode design (download, install and
+offline media, a refurbisher workflow for many computers (saved plans that
+never authorize an erase), self-update, the claims review and physical
+acceptance. These are decisions, not features. The three-mode design (download, install and
 Keep my OS) is still neither built nor enabled in this image. Physical
 acceptance is still not tested.
 
