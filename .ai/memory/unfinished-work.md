@@ -10095,3 +10095,136 @@ another very thorough and comprehensive pass of this." Repo
   8. Verify the release (`verify_release.py`: signatures, inventory,
      manifest source, unsigned launcher in the ISO).
   9. Record the results.
+
+### Parent checkpoint 2026-12-01 — PR #156 verification pending
+
+- Author: Codex, active takeover parent; branch/worktree as above; pushed head
+  `0fbed798eae408cae34b34d6e729a6bc3dcd3480`; main remains `6f3d907e`.
+- PR: https://github.com/BeamoTech/beamo-wipe/pull/156 (open, not merged).
+- Read all currently returned PR review/comments: Greptile one review on the
+  exact head, 5/5, zero findings, no inline threads. Windows launcher tests
+  and CodeQL passed; Linux image gate pending (run 46741712736). The skipped
+  Blacksmith Proof check is not counted as acceptance.
+- Full local candidate suite: 827 failures and 50 errors. Main baseline
+  comparison was started by the implementation delegate (task b0i84xl39);
+  classification remains PENDING. Do not claim host-only without comparison.
+- Remaining acceptance: classify failures, resolve regressions, complete all
+  applicable gates; reconcile deferred decision implementations with requested
+  scope (including Ref 205 marked canceled solely for missing scope); merge,
+  verify exact main commit, tag/release 0.2.17, verify published artifacts.
+- Ref 116 physical acceptance remains untouched. No release completion claim.
+- This checkpoint is local only; include in the next necessary source update
+  or final evidence record, not a standalone CI-triggering push.
+
+### UPDATE 2026-12-01 23:25Z — local failures classified, decision scope corrected (Claude Opus 5.5, implementation sub-agent)
+
+- Author/ref: Claude (Opus 5.5, high), sub-agent of the takeover parent.
+  Worktree `C:\Users\ilove\dev\BeamoTech\beamo-wipe-decisions-20261201`,
+  branch `decisions/refs-199-208-unsigned-20261201`. New local commits on
+  0fbed798: 342c20f9 (`test:`), 44dd0bcd (`docs:`) and this record. Main
+  is unchanged at 6f3d907e. State: committed locally; pushed only if the PR
+  head says so.
+- **Local suite: CLASSIFIED. No regression.**
+  - The 827 failed + 50 errors on c59be840 were all harness causes on this
+    WSL host. The earlier main baseline (task b0i84xl39) never ran: its
+    node-ID list was word-split at a space ("file or directory not found:
+    Beamo"), so it is not evidence.
+  - Causes, each checked by a rerun that changed only that factor (see
+    `docs/local-test-runbook-ubuntu.md` §6):
+    - 419: WSLg `WAYLAND_DISPLAY=wayland-0` sent GTK to the Wayland
+      compositor instead of Xvfb ("Window did not reach (800, 600)",
+      allocation +52x89). This corrects the earlier "host fonts and theme"
+      note for `test_limits_line_158`.
+    - 448: `/tmp` is a 3.9 GB tmpfs, filled to 100% by three old pytest
+      basetemps (ENOSPC). Only this user's idle `/tmp/pytest-of-ilove/pytest-*`
+      were removed.
+    - 1: `xdpyinfo` was missing; `x11-utils` was apt-installed in WSL.
+    - The rest (preview gate, bare `python3`, nested pytest output) did not
+      recur under the corrected harness.
+  - Second-order harness causes found while matching `ci-hosted.sh`
+    `run_pytest`:
+    - 267: `-n 200` was missing, so the isolated-X11 guard refused `:99`.
+    - 65: `PYTHONPATH=<repo>/src` was missing (CI exports it).
+    - 12: Python 3.14 PEP 765 `SyntaxWarning` for the `return` in the
+      `finally` block at `support_export.py:1364`, emitted on every compile
+      under `PYTHONDONTWRITEBYTECODE=1`. Tk child tests require an empty
+      stderr. The same 12 failed identically on unchanged main 6f3d907e
+      (`~/work/bw-main-6f3d907e`). They pass with bytecode caching.
+  - **Final local full suite on 44dd0bcd: 17,499 passed, 0 failed, 0 errors,
+    94 skipped** (2026-12-01 22:36:51Z to 23:18:17Z, 41m21s).
+    - Harness: native clone `~/work/bw-decisions-20261201`, venv
+      `~/.venvs/bw-ci-0903` (system site packages; pytest 9.0.3,
+      cryptography 50.0.1, qrcode 8.2) first on PATH.
+    - Display and session: `-u WAYLAND_DISPLAY`, `GDK_BACKEND=x11`,
+      `PYTHONPATH=src`, `BEAMO_ISOLATED_X11_TEST=1`, a private
+      `XDG_RUNTIME_DIR`, `xvfb-run -a -n 200` at 1600x1000x24 / 72 DPI,
+      default `/tmp`.
+    - Orca was deselected, as in CI's suite half.
+  - Skipped (94), all tools missing on this host, not passes:
+    - 43 Playwright;
+    - 28 QR decoder;
+    - 12 manufacturing ISO absent;
+    - 5 Chrome;
+    - 2 lb config;
+    - 2 Go;
+    - 1 gcloud;
+    - 1 Windows-only (BW-162).
+  - NOT RUN locally: `test_accessible_runtime::test_orca_announces_every_result`
+    (Orca and speech-dispatcher are not installed in WSL; hosted CI runs it).
+  - Also run: the new inhibitor tests plus `test_live_session_power.py`
+    (26 passed), and 11 doc-reading test files (280 passed). ruff is clean on
+    the changed test file.
+  - Logs (local only): Claude scratchpad
+    `C:\Users\ilove\AppData\Local\Temp\claude\d309d6dfe6141a4b\12da29cd-d15f-4fee-aa57-a63eef5e2165\scratchpad\`
+    (`final_full.log`, `branch_full.log`, `branch_rerun*.log`,
+    `main_rerun3.log`, `ab_x11.log`, `ci_suite*.sh`). The scratchpad can be
+    cleared; this entry is the durable record.
+- **Decision scope corrected (44dd0bcd).**
+  - Ref 205 was "Canceled" only because its text was missing. It is now
+    **OPEN, undecided**.
+    - Searched: repo, backlog, `~/dev` checkouts, T3 threads.
+    - Notion could not be searched: there was no Notion connector in this
+      session.
+    - Next action: read the Notion row (Jack or an agent with Notion), then
+      decide it.
+  - `refs-199-208-decisions.md` now has an "Implementation status and
+    blockers" table.
+  - Built and tested:
+    - the fade gap;
+    - unsigned releases;
+    - Ref 207;
+    - the Ref 203 merge rule (new in `docs/qemu-verify.md`);
+    - D199-3 and D199-4 for today's single-erase journey. New tests show the
+      screen-awake inhibitor is released at the end and on Stop. Mutation:
+      removing the release fails both.
+  - In force: Ref 202 (the cap), D5 (Option A), D6 and D10.
+  - Decided but blocked on decisions that were not delegated (Jack):
+    - D199-1: the Phase 3 journey; L6 and N2.
+    - D199-2: the Ref 188 downloader; L3, D1 and D188-1..6.
+    - Ref 204: L3, N1, D1 and D188-1..6.
+    - D9 / Ref 206: L3 (Ref 185) and D186-1..6. The interim "no
+      self-update; verified re-flash or replacement" policy is already in
+      `docs/manufacturing.md`.
+  - The 0.2.17 notes no longer claim that Ref 205 is decided.
+  - Ref 116 and Ref 208: NOT TESTED / BLOCKED, untouched.
+- Host changes: apt `x11-utils` in the existing WSL distribution; venv
+  `~/.venvs/bw-ci-0903`; old pytest temp removed. No Windows, firmware,
+  disk, USB, network or reboot change. Git identity was passed per command
+  only, with no config change.
+- PR #156 at 0fbed798 (before this update):
+  - passed: CI gate (required), Linux image gate (46741712736), Windows
+    launcher tests, CodeQL;
+  - Greptile: 1 review, 5/5, 0 findings, 0 threads;
+  - not counted as review or acceptance: Blacksmith Proof (skipped) and
+    Devin (skipped: trial expired, no credits).
+- Remaining, in order:
+  1. The hosted gate and Greptile on the new head.
+  2. Merge pinned to the head.
+  3. Main `ci.yml` green on the merge.
+  4. Tag v0.2.17.
+  5. `release.yml` (version 0.2.17).
+  6. Verify the published artifacts.
+  7. Record the results.
+  - Follow-up, not started (any owner): Python 3.14 portability of
+    `support_export.py:1364` (PEP 765). The product runs Python 3.11 on
+    bookworm, so no product effect today.
