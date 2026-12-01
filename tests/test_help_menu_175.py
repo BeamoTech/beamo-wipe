@@ -801,7 +801,10 @@ def test_gtk_popover_show_holds_and_every_hide_path_releases():
     block = src[src.index("    def _help_menu_button(self)"):src.index("    def _help_shortcut_lines")]
     assert 'popover.connect("show", self._hold_review_for_help)' in block
     assert 'popover.connect("hide", self._release_review_for_help_popover)' in block
-    assert 'popover.connect("closed", self._release_review_for_help_popover)' in block
+    # The fade gap (2026-12-01): "closed" fires when the fade-out starts,
+    # while the menu still covers the review, so it must not end the hold.
+    assert 'popover.connect("closed", self._release_review_for_help_popover)' not in block
+    assert 'popover.connect("closed", lambda _p: self._help_closed(generation))' in block
     render = src[src.index("    def render(self):"):src.index("    def _help_menu_button(self)")]
     # A rebuild drops the old popover's hold before the old widgets go.
     assert (render.index("self._release_review_for_help(refresh=False)")
@@ -864,7 +867,7 @@ def test_gtk_popover_over_a_ready_review_disables_erase_until_a_fresh_delay(monk
     assert not wiz.erase_enabled
     clock["t"] += 1.0
     assert wiz.erase_enabled
-    # "hide" and "closed" both fire; the second one is a no-op.
+    # A late or repeated "hide" is a no-op.
     app._release_review_for_help_popover(popover)
     assert wiz._review_overlay_depth == 0 and wiz.erase_enabled
 
@@ -957,6 +960,78 @@ def test_gtk_runtime_f10_over_a_ready_review_holds_until_a_fresh_delay():
         assert not wiz.erase_enabled and not app.primary.get_sensitive()
         assert COUNTDOWN_S - 1.0 < wiz.countdown_left <= COUNTDOWN_S
         assert starts == []
+    finally:
+        app.close()
+        drain()
+
+
+def _gtk_settle(drain, seconds, until=None):
+    """Run the real GTK frame clock so popover fades can finish."""
+    import time
+
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        drain()
+        if until is not None and until():
+            return True
+        time.sleep(0.01)
+    drain()
+    return until() if until is not None else True
+
+
+def test_gtk_runtime_the_fading_menu_keeps_the_hold_until_hidden():
+    """The GTK fade gap (decided 2026-12-01): with animations on,
+    "closed" fires when the fade-out starts, while the menu still covers
+    the review. The fresh countdown starts only on "hide". Emitting
+    "closed" on the shown popover reproduces that window on any host."""
+    wiz, app, starts, drain = _gtk_ready_review()
+    popover = app.help_popover
+    try:
+        app._show_help_menu()
+        _gtk_settle(drain, 1.0)  # let any fade-in finish
+        assert popover.get_visible() and wiz._review_overlay_depth == 1
+        # The fade-out has started: "closed" without "hide". The focus
+        # return is stubbed for this emulation only: on the real path the
+        # popover is already fading when the button takes focus back.
+        app._help_closed = lambda _generation: None
+        popover.emit("closed")
+        drain()
+        wiz._erase_until = 0  # time behind the fading menu does not help
+        assert popover.get_visible() and wiz._review_overlay_depth == 1
+        assert not wiz.erase_enabled and not app.primary.get_sensitive()
+        del app._help_closed
+        popover.popdown()
+        assert _gtk_settle(drain, 2.0, lambda: not popover.get_visible())
+        assert wiz._review_overlay_depth == 0 and wiz.screen == Screen.LAST_CHANCE
+        assert not wiz.erase_enabled and not app.primary.get_sensitive()
+        assert COUNTDOWN_S - 1.0 < wiz.countdown_left <= COUNTDOWN_S
+        assert starts == []
+    finally:
+        app.close()
+        drain()
+
+
+def test_gtk_runtime_reopening_during_the_fade_keeps_the_hold():
+    """A reopen during the fade-out emits no new "show". Releasing on
+    "closed" would leave the reopened menu over a running countdown."""
+    wiz, app, _starts, drain = _gtk_ready_review()
+    popover = app.help_popover
+    try:
+        app._show_help_menu()
+        _gtk_settle(drain, 1.0)
+        app._help_closed = lambda _generation: None  # as above
+        popover.emit("closed")  # fade-out started
+        app._show_help_menu()  # reopened before it finished
+        del app._help_closed
+        _gtk_settle(drain, 1.0)
+        assert popover.get_visible()
+        wiz._erase_until = 0
+        assert wiz._review_overlay_depth == 1 and not wiz.erase_enabled
+        assert not app.primary.get_sensitive()
+        popover.popdown()
+        assert _gtk_settle(drain, 2.0, lambda: not popover.get_visible())
+        assert wiz._review_overlay_depth == 0
+        assert COUNTDOWN_S - 1.0 < wiz.countdown_left <= COUNTDOWN_S
     finally:
         app.close()
         drain()

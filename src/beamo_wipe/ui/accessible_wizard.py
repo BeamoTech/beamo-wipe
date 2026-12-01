@@ -1478,9 +1478,14 @@ class AccessibleWizard:
         # shown, by F10, a click or a reopen, the review countdown (and
         # Erase now) is suspended. Hiding it by any path restarts a fresh
         # countdown, as the Tk menu and the console F10 menu do.
+        # The hold ends on "hide" only. "closed" fires when the fade-out
+        # starts, while the popover still covers the review (about
+        # 0.2-0.4 s); a reopen during that fade emits no new "show". The
+        # fresh countdown therefore starts only once the review is fully
+        # visible again (GTK fade gap, decided 2026-12-01; see
+        # docs/decisions/refs-199-208-decisions.md).
         popover.connect("show", self._hold_review_for_help)
         popover.connect("hide", self._release_review_for_help_popover)
-        popover.connect("closed", self._release_review_for_help_popover)
         self.utilities.attach(button, 0, 0, 1, 1)
         self._utility_count += 1
         self.help_button = button
