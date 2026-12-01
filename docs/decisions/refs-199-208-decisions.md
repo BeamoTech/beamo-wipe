@@ -1,6 +1,8 @@
 # Decisions: Notion Refs 199-208, the GTK fade gap and unsigned releases
 
-> **Status: DECIDED 2026-12-01.** Made by Claude (Opus 5.5, high effort)
+> **Status: DECIDED 2026-12-01 except Ref 205 (OPEN: topic unknown).
+> Implementation: partly built; the rest is blocked on named prerequisites
+> (see "Implementation status and blockers").** Made by Claude (Opus 5.5, high effort)
 > under Jack's 2026-11-30 directive. The directive was relayed on 2026-12-01
 > and delegates "ALL D-decisions BW-199 through BW-208" and the GTK
 > fade-gap call to the agent. It also says that releases must not need the
@@ -49,9 +51,9 @@
 | Ref 200 | Report write and read-back | Today's separate-USB export with read-back (`REPORT_READBACK_FAILED` on mismatch) is the baseline. The journey report extends it in Phase 5. | Baseline exists |
 | D5 / Ref 201 | Firmware sanitize | **Keep Option A** (nwipe overwrite only). The Ref 201 evaluation is closed by `ssd-firmware-erase.md`. | Nothing to build |
 | Ref 202 | Image size budget | **System image hard cap 2 GiB.** `build-usb-image.sh` already enforces it. 0.2.16: ISO 846,200,832 bytes, img.gz 957,144,137 bytes. OS downloads go in the Ref 185 cache, never the system image. | Cap exists |
-| Ref 203 | QEMU harness for new journeys | **Extend `qemu-verify.sh` per journey, in the same PR as the journey.** A journey without its QEMU case does not merge. No separate harness project now. | No journeys yet |
-| Ref 204 | Offline staged media | **Phase 2.** Staged media is verified against the same signed-catalog hashes as downloads (N1, L13). It is never installed unverified, and it never replaces the network path's checks. | No: Phase 2 |
-| Ref 205 | Unknown | **Canceled.** No scope exists in any record available to the agent. Reopen it only with the Notion row text. | Nothing |
+| Ref 203 | QEMU harness for new journeys | **Extend `qemu-verify.sh` per journey, in the same PR as the journey.** A journey without its QEMU case does not merge. No separate harness project now. | **Yes**: the merge rule is in `docs/qemu-verify.md` |
+| Ref 204 | Offline staged media | **Phase 2.** Staged media is verified against the same signed-catalog hashes as downloads (N1, L13). It is never installed unverified, and it never replaces the network path's checks. | No: blocked (below) |
+| Ref 205 | Unknown | **Not decided. OPEN.** No record available to the agent names its topic. It is neither canceled nor done. | No: blocked on the Notion row text |
 | D9 / Ref 206 | Self-update | **Signed and manual, never automatic, never during a journey (N5).** Until it is built, updating means re-flashing a verified release image and checking the stick (Ref 183). | No: Phase 2 |
 | Ref 207 | `docs/claims.md` review | **Reviewed against 0.2.16.** No new feature claim (three modes are not built). One honesty line added: the unsigned launcher's unknown-publisher warning. | **Yes** |
 | Ref 208 | Physical acceptance | **NOT TESTED / BLOCKED.** Jack's hands-on item, like Ref 116. This PC has no physical access. | No (Jack) |
@@ -125,9 +127,18 @@ verification. Nothing about it can be built before the catalog exists.
 
 ### Ref 205, unknown
 
-No record names a topic for Ref 205: the repository, the backlog and the
-reachable T3 threads. Inventing a scope would be worse than canceling. It
-reopens if Jack supplies the Notion text.
+No record available to the agent names a topic for Ref 205. Searched on
+2026-12-01:
+
+- the repository and its backlog;
+- the other local checkouts under `~/dev`;
+- the reachable T3 threads.
+
+Notion itself could not be searched: no Notion connector was available to
+the agent. Ref 205 is not canceled. Canceling a row because its text is
+missing would close work that may exist. It stays OPEN and undecided.
+Next action: read the Notion row (Jack, or an agent with Notion access),
+then decide it under the same principles.
 
 ### Ref 206 and D9, self-update
 
@@ -198,6 +209,35 @@ own protections are unchanged:
 
 `tests/test_unsigned_release_path.py` keeps it that way.
 
+## Implementation status and blockers
+
+A decision is not a feature. This table separates what was built and
+tested from what is still waiting. "Jack" means a decision that was not
+delegated: the delegation covers Refs 199-208 only. The phases and laws are
+those of the Ref 184 record (`three-mode-architecture.md` §4, §6 and §7).
+
+| Item | State | Exact prerequisite still missing | Remaining acceptance |
+|---|---|---|---|
+| GTK fade gap | **Built** (`safety:` commit, runtime tests) | none | The hosted gate on the final head |
+| Unsigned releases | **Built** (docs and `test_unsigned_release_path.py`) | none | 0.2.17 published unsigned through `release.yml` and verified |
+| Ref 207 | **Built** (one `claims.md` line) | none | none |
+| Ref 203 | **Built** as a merge rule (`docs/qemu-verify.md`) | none for the rule. Each new journey's QEMU case waits for that journey | Each journey PR adds its `qemu-verify.sh` case |
+| Ref 202 | **In force** (the 2 GiB cap in `build-usb-image.sh`) | none | A Phase 2 PR that grows the image passes the cap in CI |
+| D5 / Ref 201 | **In force** (Option A, `ssd-firmware-erase.md` §12) | none. Any further evaluation needs a hardware lab with spare disks, which does not exist | none now |
+| D6, D10 / Ref 200 | **In force** (`/tmp` plus a separate report USB with read-back; no telemetry) | The journey report waits for Phase 5 and the journeys it reports on | Journey report built in Phase 5 |
+| D199-3, D199-4 | **Today's single-erase journey complies, and both are tested.** The finish sound plays once at the end (`test_finish_sound_133.py`). The screen-awake inhibitor is held while the engine runs and released at the end or on Stop. Two fake-engine tests added 2026-12-01 in `test_runner_inhibitor_identity_order.py` fail if the release is removed | A multi-step journey to apply them to | Applied and tested when Phase 3 builds the journey |
+| D199-1 | **Decided, not built** | A multi-step journey (Ref 184 Phase 3: Refs 190 and 191). Ref 191 needs the **L6 amendment** and Ref 198 needs **N2** (Jack, Ref 184 §4) | Per-step estimates, plus an "about" total only when every step has one |
+| D199-2 | **Decided, not built** | The downloader (Ref 188, Phase 2): the **L3 amendment** (Ref 185), **D1** and **D188-1..6** (Jack) | Pause offered for downloads only; erase and install keep Stop only |
+| Ref 204 | **Decided, not built** | The signed catalog and downloader (Ref 188, Phase 2): the **L3 amendment**, **N1**, **D1** and **D188-1..6** (Jack) | Staged media verified against signed-catalog hashes and never installed unverified |
+| D9 / Ref 206 | **Decided. The interim policy is in force; the update feature is not built.** `docs/manufacturing.md` (support) already says that sticks never update themselves and that the update path is a verified re-flash or a replacement | The writable area (Ref 185, the **L3 amendment**) and the network (Ref 186, **D186-1..6**) (Jack) | Signed manual update, never automatic and never during a journey (N5) |
+| Ref 205 | **OPEN, undecided** | The Notion row text | Decide it once the text is available |
+| Ref 208 | **NOT TESTED / BLOCKED** | Jack's physical authorization and real PCs. This host has no physical access | Physical acceptance run by a person on real hardware |
+
+Building any of the blocked rows now would mean deciding the Ref 184 §4
+amendments or the Refs 185-198 D-items. They change safety law (L3, L6,
+N1-N5) and were not delegated. None of the blocked rows has a part that
+stands alone and is not already in force.
+
 ## What changed in the repository
 
 - `src/beamo_wipe/ui/accessible_wizard.py` and
@@ -205,4 +245,5 @@ own protections are unchanged:
 - `docs/code-signing.md`, `docs/claims.md` and
   `tests/test_unsigned_release_path.py`: unsigned-release policy and the
   Ref 207 line.
+- `docs/qemu-verify.md`: the Ref 203 merge rule for new journeys.
 - This record. The Ref 184 and Ref 199 records now point here.

@@ -115,7 +115,26 @@ the case alone before editing (development.md, Troubleshooting).
 - Not yet verified: a complete full-suite run with the recommended commands.
   The expected-result table is derived from those targeted reruns.
 
-## 6. Reading the summary
+## 6. WSL2 on the Windows development PC (Ubuntu 26.04, Python 3.14)
+
+Found on 2026-12-01 (BW-TAKEOVER-20261201). A run that ignores these rules
+reported 827 failures and 50 errors on a tree that has none. Each rule was
+checked by a rerun that changed only that factor.
+
+| Rule | Why | Seen without it |
+|---|---|---|
+| Unset `WAYLAND_DISPLAY` and set `GDK_BACKEND=x11` | WSLg exports `WAYLAND_DISPLAY=wayland-0`, so GTK ignores Xvfb and opens client-decorated windows on the WSLg compositor. CI has no Wayland | 419 "Window did not reach (800, 600)" failures, allocation larger by (52, 89) |
+| Check `df -h /tmp` and remove only your own idle `/tmp/pytest-of-$USER/pytest-N` | `/tmp` is a 3.9 GB tmpfs. One full suite needs about 2.1 GB, and pytest keeps the last three runs | 448 `ENOSPC` failures |
+| `xvfb-run -a -n 200`, as `ci-hosted.sh` does | `BEAMO_ISOLATED_X11_TEST=1` tests refuse the shared displays `:1` and `:99`, and `xvfb-run -a` starts at `:99` | 267 isolation-guard failures |
+| `PYTHONPATH=<repo>/src`, as `ci-hosted.sh` does | Tk native-lifetime tests start child interpreters that import `beamo_wipe` | 65 `ModuleNotFoundError` failures |
+| Do not set `PYTHONDONTWRITEBYTECODE=1` | Python 3.14 warns about the `return` in `support_export.py`'s `finally` block (PEP 765) each time it compiles the file. Twelve Tk child-process tests require an empty stderr. With cached bytecode they pass. Python 3.11 (CI, image) does not warn | 12 failures, the same on main |
+| Install `x11-utils` | `xdpyinfo` is required by the accessibility tests | 1 failure |
+
+The Orca test (`test_orca_announces_every_result`) runs separately in CI.
+Locally it needs Orca and speech-dispatcher, which are not installed in this
+WSL; report it as not run, never as passed.
+
+## 7. Reading the summary
 
 - With `-rA`, also count per-test `PASSED`/`FAILED`/`ERROR` lines. A nested
   pytest run inside a test can print its own summary line last.
