@@ -80,6 +80,7 @@ def launch_case(tmp_path, monkeypatch):
         spawns=[],
         scans=[],
         probe_fds=[],
+        process_factory=_ExitedProcess,
         lock_fds=[],
         log_fds=[],
     )
@@ -200,7 +201,7 @@ def launch_case(tmp_path, monkeypatch):
         assert fd in kwargs["pass_fds"]
         assert runner._lock_fd in kwargs["pass_fds"]
         assert os.fstat(fd).st_ino == engine_stat.st_ino
-        return _ExitedProcess()
+        return case.process_factory()
 
     monkeypatch.setattr(module.subprocess, "run", version_probe)
     monkeypatch.setattr(module.subprocess, "Popen", fake_popen)
@@ -313,3 +314,49 @@ def test_unchanged_inventory_still_launches_only_the_fake_engine(launch_case):
     assert case.runner._log_fd == case.log_fds[0]
     # The launched engine runs while main's target reservation is still held.
     assert case.runner._target_fd == case.target_fds[0]
+
+
+class _StoppableProcess:
+    """Fake engine that runs until Stop; it never signals a real process."""
+
+    returncode = None
+
+    def poll(self):
+        return self.returncode
+
+    def terminate(self):
+        self.returncode = -15
+
+    def kill(self):
+        self.returncode = -9
+
+    def send_signal(self, _signum):
+        return None
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+
+def test_screen_awake_is_released_when_the_erase_ends(launch_case):
+    """Ref 199 D199-4: the inhibitor is released at the journey's end."""
+    case = launch_case
+    case.runner.start(case.request)
+    assert case.events.count("inhibitor-start") == 1
+    assert "inhibitor-stop" not in case.events
+    result = case.runner.poll(case.request)
+    assert result is not None and result.reason != "cancelled"
+    assert case.events.count("inhibitor-stop") == 1
+    assert case.events.index("engine-popen") < case.events.index("inhibitor-stop")
+
+
+def test_screen_awake_is_released_when_the_owner_stops(launch_case):
+    """Ref 199 D199-4: the inhibitor is released on Stop, not only on exit."""
+    case = launch_case
+    case.process_factory = _StoppableProcess
+    case.runner.start(case.request)
+    assert case.runner.poll(case.request) is None
+    assert "inhibitor-stop" not in case.events, "kept while the engine runs"
+    case.runner.cancel()
+    assert case.runner.result is not None
+    assert case.runner.result.reason == "cancelled"
+    assert case.events.count("inhibitor-stop") == 1
