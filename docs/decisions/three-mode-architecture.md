@@ -109,6 +109,12 @@ Source: the record's baseline rules (Common prompts) and `AGENTS.md`.
 
 ## 6. Owner decisions (Jack) — none adopted
 
+> **Update 2026-12-01:** D5, D6, D9 and D10 (the items owned by Refs 200,
+> 201 and 206) were decided under Jack's delegated authority. See
+> [refs-199-208-decisions.md](refs-199-208-decisions.md). D5: keep Option A.
+> D6: `/tmp` plus a separate USB only. D9: signed and manual, never during a
+> journey. D10: none. D1-D4, D7, D8, D11 and §4 are still open (Jack).
+
 | ID | Decision | Options | Recommendation |
 |---|---|---|---|
 | D1 | Windows acquisition | (a) Beamo downloads from Microsoft's official site at run time and verifies against a hash Beamo publishes in the signed catalog; (b) the user supplies an official ISO, verified the same way; (c) not offered | (a) with (b) as fallback; never redistribute Windows media; no keys |

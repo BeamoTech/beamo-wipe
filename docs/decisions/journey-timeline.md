@@ -81,6 +81,11 @@
 
 ## 8. Owner decisions (Jack) — none adopted
 
+> **Update 2026-12-01: decided** under Jack's delegated authority, as
+> recommended below (D199-1 per-step, D199-2 offer pause, D199-3 end and
+> owner-needed only, D199-4 whole journey). Building still waits for Ref 184
+> Phase 3. Reasoning: [refs-199-208-decisions.md](refs-199-208-decisions.md).
+
 | ID | Question | Options | Recommendation |
 |---|---|---|---|
 | D199-1 | Whole-journey estimate | Show / per-step only | Per-step, plus a whole-journey "about" only when every step has an estimate |
