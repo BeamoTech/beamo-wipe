@@ -10228,3 +10228,58 @@ another very thorough and comprehensive pass of this." Repo
   - Follow-up, not started (any owner): Python 3.14 portability of
     `support_export.py:1364` (PEP 765). The product runs Python 3.11 on
     bookworm, so no product effect today.
+
+### UPDATE 2026-12-01 23:40Z — Ref 205 decided (design only); scope reconciled (Claude Opus 5.5, implementation sub-agent)
+
+- Author/ref: Claude (Opus 5.5, high), sub-agent of the takeover parent,
+  under Jack's delegated Refs 199-208 authority. Worktree
+  `C:\Users\ilove\dev\BeamoTech\beamo-wipe-decisions-20261201`, branch
+  `decisions/refs-199-208-unsigned-20261201`, on PR #156 head 3b3cb506.
+  New commit 11da58ec (`docs:`) and this entry. Main is unchanged at
+  6f3d907e.
+- **Source found.** Ref 205 exists: Notion
+  <https://app.notion.com/p/6860a633535c8256853b0159b3c99068>, "Add a
+  refurbisher workflow for many computers", status "To do", last edited
+  2026-11-17. The parent read it through its Notion connector and relayed
+  the full text; this agent had no Notion connector. The earlier
+  "unknown"/"canceled"/"OPEN: topic unknown" notes above (including the
+  2026-11-24 Ref table row and the 23:25Z update) were caused by the
+  missing connector, not a missing row. They stay as history; this entry
+  supersedes them.
+- **Decision: DONE.** D205-1..12 in
+  `docs/decisions/refurbisher-workflow.md`, summarized in
+  `refs-199-208-decisions.md` (status now "DECIDED, all of Refs 199-208").
+  Profiles hold an allowlist of plan choices only and never secrets,
+  identities, asset tags or authorization (L8). Any doubt rejects the whole
+  profile (N3). Unfit choices are cleared with a reason, never swapped.
+  Profiles live only in the Ref 185 state area. Cached images are
+  re-verified per computer before final authorization (N1). Asset tags are
+  optional per computer, kept with that computer's report and withheld from
+  the sharing copy. The batch report is per-computer reports plus an index
+  on the separate report USB (D6), read back, with no combined "all
+  erased". Every gate runs on every computer.
+- **Implementation: BLOCKED, nothing built.** The row's own prompt stops at
+  design while Ref 184 is unapproved. Missing: the L3 amendment, N1 and N3
+  (Jack, Ref 184 §4); the Ref 188 verified cache (D1, D188-1..6); the Ref
+  193 journal (D193-1..5); the Ref 200 journey report (Phase 5). An asset
+  tag or batch index on today's report was not built: it would be the
+  feature ahead of its phase. Remaining acceptance: build D205-1..12 with
+  the §7 tests (foreign profiles, changed hardware, gates, cache tampering,
+  mixed outcomes, privacy) and a `qemu-verify.sh` case in one PR.
+- Also changed: `docs/release-0.2.17.md` now says Refs 199-208 are decided
+  (decisions, not features); `three-mode-architecture.md` §6 update note
+  points to the Ref 205 record. No safety-law, claims, nwipe, flag or code
+  change. Ref 116 and Ref 208 stay NOT TESTED / BLOCKED.
+- Checks (local, WSL clone `~/work/bw-decisions-20261201` at 11da58ec, venv
+  `~/.venvs/bw-ci-0903`, `PYTHONPATH=src`): 36 doc-reading test files plus
+  `test_unsigned_release_path.py` and `test_physical_acceptance_{111,116}.py`:
+  956 tests, 942 passed, 0 failed, 0 errors, 14 skipped (12 manufacturing
+  ISO absent, 2 Chrome absent). The full suite was not rerun: this change is
+  prose only, and the 44dd0bcd full run (17,499 passed, 0 failed) stands for
+  the code. Hosted CI and Greptile were not started by this agent; the push
+  triggers them on the PR.
+- Remaining, in order (unchanged): hosted gate and Greptile on the final
+  head; merge pinned to the head; main `ci.yml` green on the merge; tag
+  v0.2.17; `release.yml` (unsigned launcher allowed; Ed25519 manifest and
+  download signatures kept); verify the published artifacts; record the
+  results.
