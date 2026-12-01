@@ -9973,3 +9973,125 @@ another very thorough and comprehensive pass of this." Repo
     JSON-depth baseline no longer fails (fixed by #152).
   - Net: 17064 passed, 519 skipped, 1 known host failure. Lesson: do not
     move basetemp off /tmp for this suite.
+- UPDATE 2026-12-01 (Claude Opus 5.5, Windows host `abs`, takeover):
+  PUBLISHED. The record above was not updated after publication. Facts from
+  GitHub:
+  - PR #155 merged as 6f3d907e. Main `ci.yml` 45950278278 SUCCESS and
+    CodeQL 45950277655 SUCCESS on 6f3d907e.
+  - Tag v0.2.16 -> 6f3d907e.
+  - `release.yml` 45957167545 (workflow_dispatch, 2026-11-27 07:15Z)
+    SUCCESS. GitHub release "Beamo Wipe 0.2.16" published
+    2026-11-27T08:25:32Z, marked Latest.
+  - Re-verified 2026-12-01 from the published assets (scratchpad script
+    `verify_release.py`, WSL venv, cryptography 50.0.1, pycdlib 1.14.0):
+    - keys.json equals the pinned registry;
+    - manifest and release-downloads signatures "accepted version 0.2.16
+      key 93caaf7ca93eff4d";
+    - SHA256SUMS and every downloaded inventory entry match;
+    - the manifest names source 6f3d907e, nwipe 0.42 (6082bde0) and
+      prior_stable 0.2.11;
+    - `Start Beamo Wipe.exe` in the ISO is unsigned (PE certificate table
+      0,0), sha256 8558f7ba…dddff, recorded in the ISO's
+      `desktop-build.json`.
+  - The unsigned launcher path was already the working release path.
+  - Status: DONE.
+
+## BW-TAKEOVER-20261201 — Jack's Nov 30 directives: Refs 199-208 decided, unsigned releases, merge everything, release 0.2.17 (IN PROGRESS)
+
+- Date/author: 2026-12-01 / Claude (Opus 5.5, high effort) as the
+  implementation sub-agent of T3 thread "Wipe Release Without Azure Signing".
+  Windows host `abs`. Claude auth was checked by the parent (ilovedevex,
+  firstParty max).
+- Authority: Jack's Nov 30 directives, relayed Dec 1 (the WIN Wipe thread
+  is frozen until Dec 4):
+  1. decide D-decisions BW-199..208 and the GTK fade gap, record the
+     reasoning and implement;
+  2. release without the Azure signing certificate;
+  3. merge everything substantive and publish the latest release from main,
+     unsigned.
+  - `release.yml` publication is explicitly authorized.
+  - Ref 116 and Ref 208 physical acceptance: NOT TOUCHED, NOT TESTED /
+    BLOCKED (Jack's hands-on item).
+- Repo/branch: `decisions/refs-199-208-unsigned-20261201` from main
+  6f3d907e. Worktree
+  `C:\Users\ilove\dev\BeamoTech\beamo-wipe-decisions-20261201`. Native
+  WSL test clone `~/work/bw-decisions-20261201`.
+- Commits:
+  - 8a05fbd3 `safety:` the GTK help-menu review hold ends on `hide`, not
+    `closed`;
+  - 4973d417 `release:` unsigned launchers, Authenticode never a gate, plus
+    the Ref 207 claims line and `tests/test_unsigned_release_path.py`;
+  - 985caf73 `docs:` `docs/decisions/refs-199-208-decisions.md`, with links
+    from the Ref 184 and Ref 199 records;
+  - c59be840 `release:` prepare 0.2.17;
+  - plus this records commit.
+- Decisions: the table and per-item reasoning are in
+  `docs/decisions/refs-199-208-decisions.md`.
+  - Scope note: "BW-199..208" was read as Notion Refs 199-208, the only
+    matching packet.
+  - Still Jack's: Ref 184 §4 (L3, L6, N1-N5), D1-D4, D7, D8, D11 and the
+    Refs 185-198 D-items.
+- Unsigned release (item 2):
+  - Main had no code that refuses unsigned launchers. 0.2.15 and 0.2.16
+    shipped unsigned through `release.yml`; see the 0.2.16 update above.
+  - The only planned refusal was #182 signing-plan step 3. It is dropped in
+    `docs/code-signing.md`, and a guard test is added.
+- Stale branches (item 3): all 16 `git branch -r --no-merged origin/main`
+  branches were classified on 2026-12-01. None carries pending substantive
+  work. Nothing was deleted (deletion is Jack's call).
+  - Patch-equivalent on main (`git cherry`, 0 unapplied):
+    - `codex/unfinished-work-guidance-20261014`;
+    - `integrate/ui-review-20261107`;
+    - `land-safety-fail-closed`;
+    - `land-ui-improvement-20260909`;
+    - `safety/fail-closed-inventory-and-enter`.
+  - Squash-merged by PR (the PR head equals the branch tip unless noted):
+    - `codex/cross-platform-20260908` (#5, 042dbf23; the tip adds #6's
+      squash, on main as 3ae7d775);
+    - `codex/ui-improvement-20260909` (#6);
+    - `codex/secure-boot-expectations-119` (#81);
+    - `codex/publish-pending-qtdh11n9` (#87);
+    - `release/main-0.2.14` (#91);
+    - `greptile-review-rules` (#92);
+    - `journey/first-run-guidance` (#8, 96d2dbaf).
+  - Content on main in later rewritten form:
+    - `codex/bug-audit-20260907` (215/218 added lines verbatim on main);
+    - `codex/bugfix-20260908` (423/435);
+    - `fix/safety-audit-20261019` (6157/6163).
+    - The rest are September/October test lines and comments that main
+      rewrote. The behaviours exist on main: hard-link log refusal, runner
+      "already running" lock, terminal-loss handling, optional-log read
+      failure, launcher replacement guard.
+  - `handoff/security-review-blocked-20261027`: its two safety commits are
+    on main (8bf5a3b6, 3fe89136, 2026-11-15; PR #93). Its two unmerged
+    commits are October "how to resume" notes for that now-merged review.
+- Local checks (2026-12-01, WSL Ubuntu, Python 3.14.4, pytest 9.2.0 venv,
+  GTK 3.24, Xvfb 72 DPI):
+  - `tests/test_help_menu_175.py` all pass. Mutation check: re-adding the
+    `closed` release fails 3 tests (the source check and both new runtime
+    tests).
+  - 39 version-bound and release test files: 685 passed, 14 skipped, 0
+    failed (native clone).
+  - Host-only failures, identical on unchanged main 6f3d907e:
+    `test_limits_line_158` GTK 800x600 layout (window allocation 852x689;
+    host fonts and theme).
+  - Worktree artifact: under `/mnt/c`, WSL git cannot read the worktree's
+    Windows `.git` path (`test_compat_story` check-ignore,
+    `test_ci_evidence_pipeline` rev-parse). That is why the native clone
+    exists.
+  - Full suite: see the next UPDATE.
+- Host changes made: apt `gir1.2-gtk-3.0 librsvg2-common python3-tk
+  at-spi2-core python3-pyatspi` in the existing WSL Ubuntu (additive, no
+  reboot or service change), and venv `~/.venvs/bw-20261201`. No Windows,
+  firmware, disk or USB change.
+- Remaining, in order:
+  1. Full local gate.
+  2. Push and open the PR.
+  3. CI gate green and Greptile handled on the final head.
+  4. Merge pinned to the head.
+  5. Main `ci.yml` green on the merge commit.
+  6. Annotated tag v0.2.17 on it.
+  7. `gh workflow run release.yml --ref main -f version=0.2.17`.
+  8. Verify the release (`verify_release.py`: signatures, inventory,
+     manifest source, unsigned launcher in the ISO).
+  9. Record the results.
