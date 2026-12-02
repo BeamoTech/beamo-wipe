@@ -90,7 +90,7 @@ The gate fails unless all of these pass:
    platform link for it in its private mount namespace only.
 
 ```sh
-BEAMO_WIPE_VERSION=0.2.16 ./scripts/qemu-verify.sh
+BEAMO_WIPE_VERSION=0.2.17 ./scripts/qemu-verify.sh
 evidence_dir=$(cat qemu-evidence/PATH)
 find "$evidence_dir" -maxdepth 1 -type f -print
 ```
@@ -102,3 +102,13 @@ lab hardware and are not claimed. Use [the inspected-chain physical cases](secur
 and keep untested hardware states NOT TESTED.
 
 The physical rows are in the [#116 packet](acceptance/physical/README.md).
+
+## New journeys (Notion Ref 203)
+
+A pull request that adds or changes an owner journey (for example the
+three-mode download, install or Keep my OS journeys) adds or updates that
+journey's case in `scripts/qemu-verify.sh` in the **same** pull request.
+A journey without its QEMU case does not merge. There is no separate harness
+project. The case lists its markers and its failure states, like the existing
+erase journeys above, and never relies on a skip or a tolerated timeout.
+Reasoning: [Refs 199-208 decisions](decisions/refs-199-208-decisions.md).
