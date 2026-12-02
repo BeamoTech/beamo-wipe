@@ -60,13 +60,13 @@ base/head parents; main runs use the pushed main revision. Release readiness
 requires a successful main `push` run for the exact tagged commit. Neither
 local checks, PR qualification nor a manual branch run replaces it.
 
-The Linux image runner is `blacksmith-4vcpu-ubuntu-2404`. A full
+The Linux image runner is GitHub's standard `ubuntu-24.04` runner (free for this public repository; Blacksmith was retired on 2026-12-01 under the no-paid-CI policy). An earlier full
 [qualification run](https://github.com/BeamoTech/beamo-wipe/actions/runs/36293739547)
 passed on source commit `6feba1e50ad7d668f6e5b84b13fb32cd3795ec5d`,
 including the ISO, all seven Linux receipts, and 12 KVM guest commands. The
 single completed run took 17m38s; see the [optimization audit](evidence/ci-optimization-20260926.md)
 for its scope and cost comparison. Native Windows launcher tests run
-independently on `blacksmith-2vcpu-windows-2025`; both jobs
+independently on GitHub's standard `windows-2025` runner; both jobs
 must succeed for the aggregate `CI gate` check to pass. Each source gate runs in its own
 container using the content-addressed Debian bookworm image already pinned
 by the ISO builder. The shared checkout has the same absolute path inside

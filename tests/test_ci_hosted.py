@@ -100,9 +100,10 @@ def test_hosted_gate_runs_full_pipeline_on_cloud_build():
     assert (ROOT / "scripts" / "install-cloud-triggers.sh").is_file()
 
 
-def test_github_actions_uses_blacksmith_without_publication():
+def test_github_actions_uses_free_github_hosted_runner_without_publication():
     workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-    assert "runs-on: blacksmith-4vcpu-ubuntu-2404" in workflow
+    assert "runs-on: ubuntu-24.04" in workflow
+    assert "runs-on: blacksmith-" not in workflow
     assert "name: CI gate" in workflow
     assert "contents: read" in workflow
     assert "pull_request_target" not in workflow
