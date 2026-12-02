@@ -9098,7 +9098,7 @@ another very thorough and comprehensive pass of this." Repo
   - Jack-only items, staged and not done: the code-signing purchase (#182), real-PC and physical acceptance (121 rows NOT TESTED), and publishing 0.2.15.
   - Blocked: Notion mark-off (no Notion connector in the agent session); rows 2272/2384 (Jack's decisions).
 
-## BW-QEMU-FLAKES-20261117 — two intermittent QEMU harness races (PART B DONE; PART A OPEN, DIAGNOSTICS MERGED)
+## BW-QEMU-FLAKES-20261117 — two intermittent QEMU harness races (PARTS B AND C DONE; PART A REOPENED 2026-12-02 AS AN X/INPUT LOSS)
 
 - ID/status: BW-QEMU-FLAKES-20261117. Harness defects, intermittent; not product defects.
 - Date/author: 2026-11-17 / Claude. Repo BeamoTech/beamo-wipe, file scripts/qemu-verify.sh.
@@ -9152,6 +9152,9 @@ another very thorough and comprehensive pass of this." Repo
     - Both failed at the Last chance -> Checking transition, the same window as the part (c) failure on 0813339f. In both, the erase-transition recheck had emitted BOOT_FINDMNT_MULTIROW (count 3: one at boot, two at the transition) from a worker thread. In 44331845385 RECEIVED 49 = SUPERSEDED 44 + RELEASED 5: the final press lost both its RELEASE_RECEIVED and RELEASED markers, which a dropped serial write explains as well as an X-level loss. Green runs (24 survey journeys + 10 post-fix) all have RELEASED >= 6 and show the final RECEIVED/RELEASED interleaved with the worker's FINDMNT and SCREEN_WORKING markers (for example survey 45728454199 bios-extra lines 137-144), so the collision window is real.
     - Since b877b08a the lock removes that loss; any remaining loss now shows as a DROPPED line or, if no drop line, as a genuine part (a) with APP_FOCUS_*/XINPUT_* counts. No part (a) recurrence in the 5 runs with the fix.
     - Acceptance unchanged (guest evidence names the layer). Proposed for Jack: close part (a) as explained by (c) if no lost-release failure occurs in the main runs over the next two weeks (to 2026-12-10); a recurrence with no DROPPED line reopens it as an X/input issue. Not closed by this note.
+  - UPDATE 2026-12-02 (Claude Opus 5.5): part (a) REOPENED. The first recurrence since the (c) lock is on main d2fc23fb (PR #156 merge): ci.yml 46782425377 attempt 1, case `bios-sata-usb`, "never emitted a new exact marker BEAMO_WIPE_KEY_RETURN_RELEASED" after the accepted Erase now press; the erase reached Working and Done. Counts: KEY_RETURN_RELEASE_RECEIVED 51 = SUPERSEDED 46 + RELEASED 5. No SERIAL_MARKER_DROPPED, APP_FOCUS_* or XINPUT warning markers (XINPUT_LOG_SCANNED=1). The key-up never reached Tk's `<KeyRelease-Return>` binding, and no serial drop explains it, so part (c) does not account for it. The 2026-12-10 close proposal is void.
+    - Evidence: `%USERPROFILE%\beamo-release-evidence\qemu-flakes-a-46782425377\` on Windows host `abs` (ci-evidence artifact + failed job log, SHA256SUMS, 119 files). Attempt 2 (failed jobs only) passed.
+    - Next action: an X/input-layer investigation on hosted runners (ci.yml now runs on GitHub-hosted ubuntu-24.04 after PR #157). It must keep one press, mandatory release and no repress. Not started. Until then, the recurrence policy (one failed-jobs-only rerun after classification) stands.
 
 ## BW-168-SCREEN-AWAKE-PROBE-20261118 — QEMU probe PASS, fully green re-run 44379454698; physical rows NOT TESTED
 
@@ -9923,7 +9926,7 @@ another very thorough and comprehensive pass of this." Repo
   - This branch stays LOCAL (not pushed, no PR), per the 2026-11-26
     instruction.
 
-## BW-RELEASE-0.2.16-20261127 — release prep for 0.2.16 (IN PR; TAG, release.yml AND PUBLICATION PENDING)
+## BW-RELEASE-0.2.16-20261127 — release prep for 0.2.16 (DONE: v0.2.16 -> 6f3d907e PUBLISHED 2026-11-27, RE-VERIFIED 2026-12-01)
 
 - Date/author: 2026-11-27 / Claude (Opus 5.5), Linux checkout. Branch
   `release/prep-0.2.16-20261127` (worktree `../beamo-wipe-release-0.2.16`),
@@ -9996,7 +9999,7 @@ another very thorough and comprehensive pass of this." Repo
   - The unsigned launcher path was already the working release path.
   - Status: DONE.
 
-## BW-TAKEOVER-20261201 — Jack's Nov 30 directives: Refs 199-208 decided, unsigned releases, merge everything, release 0.2.17 (IN PROGRESS)
+## BW-TAKEOVER-20261201 — Jack's Nov 30 directives: Refs 199-208 decided, unsigned releases, merge everything, release 0.2.17 (DONE: MERGED d2fc23fb; 0.2.17 PUBLISHED FROM 727fda51 AND VERIFIED 2026-12-02; FOLLOW-UPS LISTED)
 
 - Date/author: 2026-12-01 / Claude (Opus 5.5, high effort) as the
   implementation sub-agent of T3 thread "Wipe Release Without Azure Signing".
@@ -10283,3 +10286,139 @@ another very thorough and comprehensive pass of this." Repo
   v0.2.17; `release.yml` (unsigned launcher allowed; Ed25519 manifest and
   download signatures kept); verify the published artifacts; record the
   results.
+
+### Checkpoint 2026-12-02 00:05Z — PR #156 final head 2dc9c1a8 awaiting gate and Greptile (Claude Opus 5.5, takeover parent)
+
+- State: local note only, uncommitted in this worktree (not pushed, to avoid
+  restarting CI). Main unchanged at 6f3d907e. Nothing merged, tagged or
+  released.
+- Checks on 2dc9c1a8: Windows launcher tests, CodeQL and Analyze
+  (actions/go/js-ts/python) SUCCESS. Linux image gate (ci.yml run
+  46769655804, job 143079823099) IN PROGRESS, 33 min into the parallel
+  lint/tests step at 23:59Z. The last green run (46741712736) took 64 min for
+  that step and 88 min in total, so it should finish around 00:55Z. Blacksmith
+  Proof was skipped and does not count.
+- Greptile: review 1 on 0fbed798, 5/5, no findings, no inline threads. No
+  automatic review on the final head yet. Re-review requested on 2dc9c1a8:
+  issuecomment-7330017203.
+- Next: when the gate is green and Greptile is clean on 2dc9c1a8, follow steps
+  4-9 of the BW-TAKEOVER plan (pinned merge -> main ci.yml -> tag v0.2.17 ->
+  release.yml -> verify -> record).
+- Blockers: none that need Jack. Waiting on hosted CI and Greptile only. Ref
+  116 untouched.
+- 2026-12-02 00:04Z: Greptile review 2 on the final head 2dc9c1a8: 5/5,
+  no findings, no inline threads (summary issuecomment-7325355874 updated
+  00:02:18Z; "Greptile Review" check SUCCESS). Greptile is done for this
+  head. The only merge blocker left is the Linux image gate.
+
+### UPDATE 2026-12-02 02:25Z — PR #156 merged; main ci.yml attempt 1 failed on the known QEMU lost-release race (Claude Opus 5.5, takeover parent)
+
+- PR #156 merged pinned to 2dc9c1a8 as d2fc23fb (2026-12-02 00:51:24Z).
+  Every check on the head passed (CI gate, Linux image gate, Windows,
+  CodeQL + 4 Analyze, Greptile Review, Devin Review). Greptile review 2 on
+  2dc9c1a8 was 5/5 with no findings.
+- Main ci.yml 46782425377 on d2fc23fb, attempt 1: FAILED. Steps 7 (lint,
+  types, tests) and 8 (ISO) passed; step 9 failed in the `bios-sata-usb` case:
+  "never emitted a new exact marker BEAMO_WIPE_KEY_RETURN_RELEASED" after the
+  accepted Erase now press. The erase reached Working and Done.
+  - Counts: KEY_RETURN_RELEASE_RECEIVED 51 = SUPERSEDED 46 + RELEASED 5. No
+    SERIAL_MARKER_DROPPED, APP_FOCUS_* or XINPUT warning markers;
+    XINPUT_LOG_SCANNED=1.
+  - Classification: a real BW-QEMU-FLAKES part (a) recurrence. This is the
+    first one since the part (c) serial lock (b877b08a), and it has no drop
+    line, so (c) does not explain it. Per the 2026-11-26 note, it reopens
+    part (a) as an X/input-level loss below Tk's `<KeyRelease-Return>`
+    binding. It is not a product safety defect (press accepted once, erase
+    completed). The 2026-12-10 "close as explained by (c)" proposal is void.
+  - Evidence: `%USERPROFILE%\beamo-release-evidence\qemu-flakes-a-46782425377\`
+    (ci-evidence artifact + failed job log, SHA256SUMS, 119 files).
+- Action: failed-jobs-only rerun (the documented recurrence policy), attempt 2
+  requested 02:2xZ. Tag/release wait for a successful push run on d2fc23fb.
+- Follow-up (OPEN, not started): BW-QEMU-FLAKES part (a), X/input-layer
+  investigation on hosted KVM, keeping one press, mandatory release and no
+  repress.
+- 2026-12-02 03:35Z: main ci.yml 46782425377 attempt 2 on d2fc23fb SUCCESS
+  (Linux image gate, Windows, CI gate).
+- Main has moved: Jack merged PR #157 "CI: run only on free capacity (no paid
+  runners)" as 727fda51 (02:49Z). It moves every workflow, release.yml
+  included, from Blacksmith to ubuntu-24.04 / windows-2025. Version unchanged
+  at 0.2.17. `release.yml` publishes only the main HEAD, with tag == GITHUB_SHA
+  and a green push ci.yml on that SHA. So v0.2.17 goes on 727fda51, after its
+  main ci.yml (46797927959, in progress at 03:36Z) passes. d2fc23fb is not
+  tagged.
+- 2026-12-02 04:40Z: main ci.yml 46797927959 attempt 1 on 727fda51 FAILED
+  (the first main run on GitHub-hosted ubuntu-24.04). Step 7: 1 failed,
+  17576 passed, 16 skipped (57:49).
+  `tests/test_tk_runtime.py::test_held_space_does_not_shutdown_failed_done`
+  stayed at WORKING when its 3 s wall-clock deadline expired, waiting for a
+  fake 0.05 s failing erase to reach Done. The test is unchanged since Nov 18
+  and passed on d2fc23fb and on PR #157. The run shares the runner with the
+  parallel ISO apt installs. The "negative test" FAILED line in the log is the
+  expected broken-copy rejection ("correctly rejected").
+  Classified as a runner-timing flake (unproven). Evidence:
+  `%USERPROFILE%\beamo-release-evidence\main-ci-46797927959-tk-timing\`.
+  One failed-jobs rerun requested (attempt 2).
+  - Follow-up (OPEN) if it recurs: a `test:` PR raising this deadline to
+    match the 5/15 s siblings (the Done assertion stays), or making the wait
+    event-driven. Not started.
+- 2026-12-02 05:54Z: main ci.yml 46797927959 attempt 2 on 727fda51 SUCCESS
+  (Linux image gate, Windows, CI gate). The Tk timing test passed on the
+  rerun, so the deadline follow-up stays not started (one occurrence).
+- Annotated tag v0.2.17 (tag object 38f71de0) -> 727fda51, pushed. Tagger
+  identity is the repo's established one (passed with `git -c`, no config
+  change).
+- release.yml dispatched: run 46820564362 (workflow_dispatch, --ref main,
+  version=0.2.17, head 727fda51), in progress. Next: verify the published
+  assets, then open a records PR.
+
+### UPDATE 2026-12-02 07:20Z — 0.2.17 published from 727fda51 and independently verified (Claude Opus 5.5, takeover parent)
+
+- Author/ref: Claude (Opus 5.5) as the takeover parent, Windows host `abs`.
+  Records branch `records/release-0.2.17-20261202` (worktree
+  `..\beamo-wipe-records-20261202`) on main 727fda51. The checkpoint notes
+  above were written uncommitted in the decisions worktree and moved here.
+- Merges on main:
+  - PR #156 -> d2fc23fb (pinned to 2dc9c1a8, 2026-12-02 00:51:24Z).
+  - PR #157 (Jack, "CI: run only on free capacity", every workflow moved
+    off Blacksmith) -> 727fda51 (02:49Z). This became the main head and the
+    release source.
+  - No other open PRs (checked 2026-12-01 23:59Z: only #156).
+- Main ci.yml (push) on the release source 727fda51: run 46797927959, attempt 2
+  SUCCESS. Attempt 1 failed one test
+  (`test_tk_runtime.py::test_held_space_does_not_shutdown_failed_done`,
+  3 s deadline, classified above as runner timing, one occurrence).
+- Tag: annotated v0.2.17 (object 38f71de0) -> 727fda51.
+- release.yml run 46820564362 (workflow_dispatch, ref main, version 0.2.17):
+  SUCCESS on attempt 1. Both jobs passed: "Qualify customer image bytes" and
+  "Sign and publish verified release". GitHub release "Beamo Wipe 0.2.17"
+  published 2026-12-02T07:04:01Z, marked Latest, not a draft or prerelease,
+  16 assets. build_id 9a7fb83d-c17e-543a-8ede-c4b1149a5566.
+- Independent verification (2026-12-02 ~07:15Z): all assets downloaded with
+  `gh release download`. Checked with the 0.2.16 verifier
+  (`verify_release.py`, sha256 173f1f25…14f4, WSL venv bw-20261201,
+  cryptography 50.0.1, pycdlib) against this checkout at 727fda51.
+  ALL CHECKS PASSED:
+  - keys.json equals `packaging/release-keys/keys.json`;
+  - the manifest and release-downloads.json signatures were "accepted version
+    0.2.17 key 93caaf7ca93eff4d";
+  - SHA256SUMS (iso 39b7c54e…87ef, manifest 497f6ecc…6f58) and all 14
+    downloadable inventory entries match their size and hash;
+  - the manifest is 0.2.17 and its source names 727fda51; nwipe 0.42 @
+    6082bde0, pinned `/usr/lib/beamo-wipe/nwipe`; prior_stable 0.2.11;
+  - every `.sha256` sidecar matches, including the decompressed USB image
+    (img 4877607f…dc54);
+  - `Start Beamo Wipe.exe` in the ISO is UNSIGNED (PE certificate table
+    0,0), sha256 50f47874…4cbb, recorded in the ISO's `desktop-build.json`.
+    Unsigned release path verified end to end (directive 2).
+- Not tested here: physical boot, physical USB writing, Ref 116 (Jack's
+  hands-on item, untouched). The release's `untested-physical.txt` is
+  unchanged policy.
+- Follow-ups (OPEN, none blocks 0.2.17):
+  - BW-QEMU-FLAKES part (a), reopened (see that section).
+  - If `test_held_space_does_not_shutdown_failed_done` times out again on
+    the GitHub-hosted runners: a `test:` PR that gives it the 5-15 s
+    deadline its siblings use, keeping the Done assertion.
+  - Ref 205 implementation blocked on its documented prerequisites (see the
+    Ref 205 entry above).
+  - BW-182 signing: an Authenticode certificate stays a later nice-to-have,
+    never a release gate.
