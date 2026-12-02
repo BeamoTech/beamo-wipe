@@ -6,6 +6,25 @@ has no Authenticode signature. Keep the "unknown publisher" wording in
 [boot-card.md](boot-card.md) and [desktop-entry-design.md](desktop-entry-design.md)
 until a signed release ships.
 
+**Release policy, 2026-12-01 (Jack's directive of 2026-11-30): signing is
+optional and never a release gate.** Beamo Wipe releases ship with an
+unsigned launcher. The Azure certificate is a later nice-to-have. No release
+step may refuse, hold or fail a release because the launcher is unsigned.
+That includes `check-release-ready.sh`, `release.yml`, the publisher and
+`build-iso.sh`. If signing is added later, it stays opt-in behind
+`BEAMO_AUTHENTICODE_ENABLED`. With the variable unset, the release builds
+and publishes unsigned exactly as today. With it set, a failed signing step
+stops only that run. Unset the variable to release unsigned. It must never
+publish a half-signed or re-hashed launcher. The release keeps its other
+protections:
+
+- the Ed25519 release-manifest and download signatures;
+- the pinned key and the hashes;
+- the `desktop-build.json` launcher hashes;
+- the QEMU qualification of the exact image bytes.
+
+`tests/test_unsigned_release_path.py` guards this policy.
+
 Prices below were read on 2026-11-09. Prices change. Check the price on the
 checkout page before you pay.
 
@@ -192,8 +211,10 @@ or this repository.
    Without the variable, nothing changes. Add tests.
 2. Add the YAML below to the `verify` job and give that job
    `id-token: write`. Pull requests and `ci.yml` never sign.
-3. Make the release refuse an unsigned launcher once
-   `BEAMO_AUTHENTICODE_ENABLED` is `true`.
+3. ~~Make the release refuse an unsigned launcher once
+   `BEAMO_AUTHENTICODE_ENABLED` is `true`.~~ Dropped 2026-12-01: an unsigned
+   launcher is never refused. While signing is enabled, the signing step's
+   own failure stops that run (see the release policy at the top).
 4. Get the root certificate file (see below) and pin its hash.
 
 Ready-to-apply snippet for `.github/workflows/release.yml`, job `verify`.

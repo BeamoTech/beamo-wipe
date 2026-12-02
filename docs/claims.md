@@ -51,6 +51,9 @@ Do not write any of these:
   them depends on its firmware trust settings and revocation updates. We do
   not ship circumvention tools. Older sticks may differ; read START-HERE.html
   on the USB you are holding.
+- Windows may warn that **Start Beamo Wipe.exe** has an unknown publisher,
+  because it is not code-signed. You do not need it: the PC's boot menu
+  starts the USB without it.
 - Overwrite is not a formal certificate. On an SSD the drive's controller decides
   what remains — see `docs/storage-and-controller-limits.md` for wear-leveling,
   hidden areas, encryption, RAID, and when to use the vendor's secure-erase

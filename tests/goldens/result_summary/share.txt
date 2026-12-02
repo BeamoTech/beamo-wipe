@@ -1,6 +1,6 @@
 Privacy-reduced sharing copy. Not identity evidence. Do not use this copy where a serial, hardware ID, or device path is required.
 Report file: SHARE.json
-Report checksum: 3dffac5bf007435885b493ed42f68d1d58d33036cb8ad451fae017e3021a3d00
+Report checksum: 7c26b197e5568793b039bfd8a1005f0ba69a7fc246329ac4cef6b49d5e3f73b4
 Disk: Samsung SSD 970 EVO
 Capacity: 256 GB
 Connection: NVMe
@@ -17,7 +17,7 @@ Warnings:
 - The hidden-storage check was not available. That is not a pass.
 - Disk error counts were not available. That is not a pass.
 Limitations: Read-back checked exposed storage only. Hidden copies may remain. Save the report if needed. Only this validated selected disk was processed. Other disks were not. Putting an operating system back on is a separate task.
-Application: Beamo Wipe 0.2.16
+Application: Beamo Wipe 0.2.17
 Wrapper commit: unavailable
 Release build: unavailable
 Build status: unavailable
