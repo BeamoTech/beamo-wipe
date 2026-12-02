@@ -19,7 +19,7 @@ jobs:
   verify:
     name: Qualify customer image bytes
     if: github.repository == 'BeamoTech/beamo-wipe' && github.ref == 'refs/heads/main'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
       contents: read
@@ -83,7 +83,7 @@ jobs:
     needs: verify
     if: needs.verify.result == 'success' && github.repository == 'BeamoTech/beamo-wipe' && github.ref == 'refs/heads/main'
     environment: production
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
       contents: write

@@ -17,7 +17,7 @@ concurrency:
 jobs:
   verify:
     name: Linux image gate
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -74,7 +74,7 @@ jobs:
 
   windows:
     name: Windows launcher tests
-    runs-on: blacksmith-2vcpu-windows-2025
+    runs-on: windows-2025
     timeout-minutes: 20
     env:
       GOTOOLCHAIN: local
@@ -108,7 +108,7 @@ jobs:
     name: CI gate
     needs: [verify, windows]
     if: always()
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Require every platform gate to pass
