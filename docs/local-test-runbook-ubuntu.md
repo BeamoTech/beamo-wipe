@@ -101,8 +101,8 @@ isolation.
 
 | Remaining failure | Why | Status |
 |---|---|---|
-| `test_accessible_runtime::test_orca_announces_every_result` | Needs `xdpyinfo` (`x11-utils`) and the Orca/AT-SPI/speech stack that CI installs | Not installed; installing it needs the owner's OK (BW-HOST-A11Y-PKGS) |
-| `developer_tests/test_doctor_decode_depth_pass12_20261021.py::…[deep-object-desktop]` | Python 3.14 `json.loads` decodes 20,000-deep JSON without `RecursionError`; the test expects 3.11's blocked result | Fixed by `b17b77c6` (`test/host-json-depth-20261125`, not yet on main) |
+| `test_accessible_runtime::test_orca_announces_every_result` | Needs `xdpyinfo` (`x11-utils`) and the Orca/AT-SPI/speech stack that CI installs | Runs in every hosted `ci.yml` gate (Orca step). Locally: report it as not run unless that stack is installed (§6) |
+| `developer_tests/test_doctor_decode_depth_pass12_20261021.py::…[deep-object-desktop]` | Python 3.14 `json.loads` decodes 20,000-deep JSON without `RecursionError` | Fixed on main by PR #152 (merge `411d0565`): the test now follows the interpreter. No longer expected to fail |
 | A `FAILED …/test_pipeline_rejects_broken_s0/test_safe_fixture.py` line | Output of a deliberately broken nested test; the outer `test_blacksmith_ci.py::test_pipeline_rejects_broken_safe_test_then_accepts_repaired_test` must show PASSED | Not a failure: check the outer test |
 
 Any other failure is a real lead: keep the log and the exact SHA, and rerun
@@ -112,8 +112,9 @@ the case alone before editing (development.md, Troubleshooting).
 - Verified on 2026-11-25: each rule above was checked by a rerun that
   changed only that factor (design record §3), and the two fixes pass on
   this host.
-- Not yet verified: a complete full-suite run with the recommended commands.
-  The expected-result table is derived from those targeted reruns.
+- Verified on 2026-12-01 (WSL2, §6 rules, main + PR #156): a complete
+  full-suite run reported 17,499 passed, 0 failed, 0 errors, with 94 skips
+  and the Orca test not run (BW-TAKEOVER-20261201 in the backlog).
 
 ## 6. WSL2 on the Windows development PC (Ubuntu 26.04, Python 3.14)
 
