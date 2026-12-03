@@ -23,7 +23,7 @@
 
 timeout: 7200s
 options:
-  # No machineType: the default e2-standard-2 worker is the only Cloud Build size
+  # No worker-size override: the default e2-standard-2 worker is the only Cloud Build size
   # in the free tier. BeamoTech CI must never use paid Cloud Build (2026-12-03).
   diskSizeGb: 200
   logging: CLOUD_LOGGING_ONLY
