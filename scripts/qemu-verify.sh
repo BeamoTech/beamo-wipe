@@ -624,8 +624,28 @@ for helper in dmidecode biosdecode ownership vpddecode; do
   fi
 done
 if command -v debsecan >/dev/null 2>&1; then
-  debsecan --suite bookworm --only-fixed --format packages \
-    --status "$SQUASH_MOUNT/var/lib/dpkg/status" >"$EVIDENCE_DIR/fixed-vulnerabilities.txt"
+  # Only the Debian security-tracker download is retried (main 5474da80 lost
+  # it once). Any other debsecan failure, or three failed downloads, stops.
+  debsecan_ok=0
+  for debsecan_try in 1 2 3; do
+    if debsecan --suite bookworm --only-fixed --format packages \
+      --status "$SQUASH_MOUNT/var/lib/dpkg/status" \
+      >"$EVIDENCE_DIR/fixed-vulnerabilities.txt" 2>"$RUN_ROOT/debsecan-stderr.txt"; then
+      debsecan_ok=1
+    fi
+    cat "$RUN_ROOT/debsecan-stderr.txt" >&2
+    if [[ "$debsecan_ok" == 1 ]] || ! grep -q '^error: while downloading ' "$RUN_ROOT/debsecan-stderr.txt"; then
+      break
+    fi
+    if (( debsecan_try < 3 )); then
+      log "debsecan tracker download failed (try $debsecan_try of 3); retrying in 30 s"
+      sleep 30
+    fi
+  done
+  if [[ "$debsecan_ok" != 1 ]]; then
+    echo "debsecan failed; the image vulnerability gate did not run" >&2
+    exit 2
+  fi
   if [[ -s "$EVIDENCE_DIR/fixed-vulnerabilities.txt" ]]; then
     echo "ISO contains packages with fixed Debian vulnerabilities" >&2
     exit 2
