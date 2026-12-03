@@ -9098,7 +9098,7 @@ another very thorough and comprehensive pass of this." Repo
   - Jack-only items, staged and not done: the code-signing purchase (#182), real-PC and physical acceptance (121 rows NOT TESTED), and publishing 0.2.15.
   - Blocked: Notion mark-off (no Notion connector in the agent session); rows 2272/2384 (Jack's decisions).
 
-## BW-QEMU-FLAKES-20261117 — two intermittent QEMU harness races (PARTS B AND C DONE; PART A REOPENED 2026-12-02 AS AN X/INPUT LOSS)
+## BW-QEMU-FLAKES-20261117 — two intermittent QEMU harness races (PARTS B AND C DONE; PART A REOPENED 2026-12-02 AS AN X/INPUT LOSS; PART A CLOSED 2026-12-03 AS A KNOWN HARNESS FLAKE, SEE BW-CLOSE-20261203)
 
 - ID/status: BW-QEMU-FLAKES-20261117. Harness defects, intermittent; not product defects.
 - Date/author: 2026-11-17 / Claude. Repo BeamoTech/beamo-wipe, file scripts/qemu-verify.sh.
@@ -10422,3 +10422,89 @@ another very thorough and comprehensive pass of this." Repo
     Ref 205 entry above).
   - BW-182 signing: an Authenticode certificate stays a later nice-to-have,
     never a release gate.
+
+## BW-CLOSE-20261203 — Jack's "finish everything agent-doable" pass: backlog decided, fixed or handed to Jack (IN PR; LIST OF JACK'S REMAINDERS BELOW)
+
+- Date/author: 2026-12-03 / Claude (Opus 5.5) as the active writer, Windows
+  host `abs` with its WSL Ubuntu. Branch `fix/backlog-close-20261203` from
+  main 01aed093, worktree `C:\Users\ilove\dev\BeamoTech\beamo-wipe-close-20261203`,
+  native WSL clone `~/bw-close-20261203`.
+- Authority: Jack's direction relayed 2026-12-02: "continue working this
+  project until everything agent-doable is finished ... For judgment calls
+  inside this project's own scope, decide and proceed, and report the
+  decision. Stage anything that needs Jack himself ... Ref 116 physical
+  acceptance stays with Jack and hardware."
+- Commits on the branch:
+  - 1f85ec09 `fix:` BW-183-FAT-ALIAS. `scripts/check-beamo-stick.py` records
+    the (st_dev, st_ino) of every ignored OS-file name and every checked
+    release entry; an ignored name that is the same folder entry as a
+    release file or folder (a FAT 8.3 short-name alias) is reported as a
+    changed release entry and no longer ignored. Tests use hard links as the
+    alias stand-in (3 alias cases plus ordinary OS files that still pass).
+    Mutation (call removed): the alias tests fail. Decision (Jack's earlier
+    either/or): entry identity, not name-based skipping removal, because it
+    keeps the Windows/macOS clutter tolerance customers need.
+  - 9afd6d5b `test:` the nine 3 s Tk runtime waits get a 15 s budget (the
+    asserted outcome is unchanged). Cause: main 727fda51 ci.yml 46797927959
+    attempt 1 timed out `test_held_space_does_not_shutdown_failed_done` on
+    the GitHub-hosted runner while ISO apt work shared it.
+  - de4a253f `fix(ci):` `scripts/qemu-verify.sh` retries debsecan up to 3
+    times only for "error: while downloading" (30 s apart); any other
+    failure, fixed vulnerabilities or three lost downloads still fail the
+    gate. Classifies main 5474da80 (ci.yml 45696176943) as a Debian
+    security-tracker download failure. Tests: `tests/test_qemu_debsecan_retry.py`
+    (8 outcome sequences, fake debsecan); mutation (no break) fails them.
+  - 4f9aa558 `docs:` `docs/local-test-runbook-ubuntu.md` §5 expected results
+    refreshed (decode depth fixed by PR #152; Orca runs in hosted CI; the
+    2026-12-01 full-suite numbers).
+  - dfab1aa1 `fix:` PEP 765 follow-up from BW-TAKEOVER: the `return` in
+    `read_export_log`'s finally block moved out (body unchanged in
+    `_read_authenticated_log_fd`; close failure sets a flag). Python 3.14
+    `-W error::SyntaxWarning` compile: old file errors, new file clean.
+  - plus this record.
+- Local checks (WSL Ubuntu, Python 3.14.4, venv `~/.venvs/bw-ci-0903`,
+  Xvfb 72 DPI, runbook §6 env):
+  - subset on 4f9aa558: test_stick_check, test_tk_runtime, test_qemu_*,
+    test_security_audit_2026_09_03, test_runbook, test_ci_hosted,
+    test_blacksmith_ci, test_ci_evidence_pipeline,
+    test_usb_download_verification, test_x_input_markers: all passed except
+    platform skips (exit 0).
+  - dfab1aa1: the 9 `read_export_log` test files (report cleanup, export
+    regressions, USB report workflow, result presentations): all 219 passed.
+  - Not run locally: the full suite and Orca (hosted CI runs both on the PR).
+- Decisions (inside the project's scope, made under the authority above):
+  - BW-QEMU-FLAKES part (a): CLOSED as a known harness flake. Two
+    lost-release recurrences since the #124 layer diagnostics (b0fe7c59,
+    d2fc23fb), each passed on one failed-jobs rerun; the product fails safe (the Done keyboard stays
+    unarmed, no erase is repeated). Policy kept: one classified rerun.
+    Reopen if it fails twice on one SHA or more than once in 10 consecutive
+    main runs. Evidence: `%USERPROFILE%\beamo-release-evidence\qemu-flakes-a-46782425377\`.
+  - Historical October incident attributions (PASS8 SIGTERM, PASS9 trace,
+    PASS16 loop probe, PASS18 74.93 ms GTK latency, PASS19 aborts): CLOSED as
+    unattributable. The host and its audit logs are gone, Jack answered "No,
+    not knowingly", and nothing recurred across releases 0.2.14-0.2.17.
+    Reopen on recurrence.
+  - BW-INT owner questions: already answered on 2026-11-10
+    (`docs/decisions/ui-review-owner-answers-2026-11-10.md`); only native
+    review and physical checks remain (Jack's list below).
+  - BW-HOST-A11Y-PKGS: SUPERSEDED. The Orca test runs in every hosted gate,
+    so no package install on a local host is needed.
+  - BW-183-FAT-ALIAS: DONE in 1f85ec09 (see above).
+  - Main 5474da80 failure: CLASSIFIED and fixed (de4a253f).
+  - Tk 3 s timeout follow-up: DONE (9afd6d5b), started after its first
+    occurrence because GitHub-hosted runners are now the only CI.
+- Remaining for this branch: push, PR, CI gate and Greptile on the final
+  head, merge pinned, main ci.yml green on the merge.
+- Jack's remainders (hardware, credentials, money or his decision), staged:
+  - Ref 116 and Ref 208 physical acceptance (NOT TESTED / BLOCKED).
+  - Ref 184 §4 (L3, L6, N1-N5), D1-D4, D7, D8, D11 and the Refs 185-198
+    D-items; Ref 205 implementation waits on them.
+  - BW-182 Authenticode certificate (optional; never a release gate).
+  - Native-speaker review of the translations.
+  - Hardware checks: real audio, Orca listening, phone QR scans, keymaps,
+    terminals, real report USB.
+  - BW-183 acceptance on a real Windows VM / physical stick.
+  - Notion mark-offs and the Ref 197 split (no Notion connector here).
+  - Cursor mirror sign-in.
+  - beamo-wipe-usb: boot evidence and physical acceptance of the package;
+    merging the 0.2.17 ISO repin PR (an explicit human pin change).
