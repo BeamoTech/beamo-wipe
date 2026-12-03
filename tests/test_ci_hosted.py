@@ -25,7 +25,7 @@ def test_hosted_gate_runs_full_pipeline_on_cloud_build():
     assert "ci-hosted.sh iso" in cfg
     assert "ci-hosted.sh qemu" in cfg
     assert "ci-hosted.sh desktop-launchers" in cfg
-    assert "E2_HIGHCPU_8" in cfg
+    assert "machineType" not in cfg  # free-tier default worker only
     assert "_SKIP_ISO" in cfg
     assert "_SKIP_QEMU" in cfg
     assert '_PUBLISH_RELEASE: "false"' in cfg
