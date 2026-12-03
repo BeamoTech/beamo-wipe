@@ -390,6 +390,51 @@ def test_os_metadata_is_ignored_but_listed(checker, release, capsys):
     assert "Ignored operating-system files" in capsys.readouterr().out
 
 
+def _hardlink_or_skip(target, link):
+    try:
+        os.link(target, link)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"hard links unavailable here: {exc}")
+
+
+@pytest.mark.parametrize(
+    "alias, release_file",
+    [
+        ("EFI/boot/._bootx64.efi", "EFI/boot/bootx64.efi"),
+        ("Thumbs.db", "START-HERE.html"),
+        ("live/desktop.ini", "live/filesystem.squashfs"),
+    ],
+)
+def test_ignored_name_sharing_a_release_files_entry_is_modified(
+    checker, release, capsys, alias, release_file
+):
+    # A FAT short-name alias gives one folder entry two names: a skipped
+    # OS-file long name and a release file's 8.3 name. A hard link is the same
+    # situation on a test file system: two names, one entry.
+    stick, *_rest, args = release
+    _hardlink_or_skip(stick / release_file, stick / alias)
+    code, receipt = _run(checker, capsys, stick, args)
+    assert code == 1 and receipt["verdict"] == "MODIFIED", receipt
+    assert receipt["changed"] == [
+        {
+            "path": release_file,
+            "reason": f"same folder entry as the ignored name {alias} "
+            "(FAT short-name alias)",
+        }
+    ]
+    assert alias in receipt["extra"] and alias not in receipt["ignored"]
+
+
+def test_ignored_os_files_with_their_own_entries_still_pass(checker, release, capsys):
+    # Copies, not aliases: separate entries with the same bytes stay ignored.
+    stick, *_rest, args = release
+    shutil.copyfile(stick / "START-HERE.html", stick / "._START-HERE.html")
+    (stick / "desktop.ini").write_bytes((stick / "isolinux/ldlinux.sys").read_bytes())
+    code, receipt = _run(checker, capsys, stick, args)
+    assert code == 0, receipt
+    assert receipt["ignored"] == ["._START-HERE.html", "desktop.ini"]
+
+
 def test_os_folder_names_below_the_root_are_not_ignored(checker, release, capsys):
     stick, *_rest, args = release
     (stick / "live/System Volume Information").mkdir()

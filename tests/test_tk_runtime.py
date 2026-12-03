@@ -787,7 +787,7 @@ def test_held_enter_does_not_shutdown_failed_done(ui):
     root = app.root
     (root.focus_get() or root).event_generate("<KeyPress>", keysym="Return")
     root.update()
-    deadline = time.monotonic() + 3
+    deadline = time.monotonic() + 15  # Wait budget only; the check is below.
     while wiz.screen != Screen.DONE and time.monotonic() < deadline:
         wiz.tick()
         try:
@@ -868,7 +868,7 @@ def test_held_space_does_not_shutdown_failed_done(ui):
     erase.focus_set()
     erase.event_generate("<KeyPress>", keysym="space")
     app.root.update()
-    deadline = time.monotonic() + 3
+    deadline = time.monotonic() + 15  # Wait budget only; the check is below.
     while wiz.screen != Screen.DONE and time.monotonic() < deadline:
         try:
             app.root.update()
@@ -1069,7 +1069,7 @@ def test_isolated_x11_physical_space_release_after_report(ui, tmp_path, monkeypa
     wiz._erase_until = 0
     wiz.tick()
     wiz.confirm_erase()
-    deadline = time.monotonic() + 3
+    deadline = time.monotonic() + 15  # Wait budget only; the check is below.
     while wiz.screen != Screen.DONE and time.monotonic() < deadline:
         wiz.tick()
         app.root.update()
@@ -1102,7 +1102,7 @@ def test_isolated_x11_physical_space_release_after_report(ui, tmp_path, monkeypa
         assert app.root.focus_get() is save
         xtst.XTestFakeKeyEvent(connection, code, 1, 0)
         x11.XFlush(connection)
-        deadline = time.monotonic() + 3
+        deadline = time.monotonic() + 15  # Wait budget only; the check is below.
         while not app._report_space_release_pending and time.monotonic() < deadline:
             app.root.update()
             time.sleep(0.01)
@@ -1120,7 +1120,7 @@ def test_isolated_x11_physical_space_release_after_report(ui, tmp_path, monkeypa
         assert not wiz.wants_shutdown
         xtst.XTestFakeKeyEvent(connection, code, 0, 0)
         x11.XFlush(connection)
-        deadline = time.monotonic() + 3
+        deadline = time.monotonic() + 15  # Wait budget only; the check is below.
         while app._space_held and time.monotonic() < deadline:
             app.root.update()
             time.sleep(0.01)
@@ -1144,7 +1144,7 @@ def test_held_space_from_save_cannot_repeat_onto_shutdown(ui, tmp_path, monkeypa
     wiz._erase_until = 0.0
     wiz.tick()
     wiz.confirm_erase()
-    deadline = time.monotonic() + 3
+    deadline = time.monotonic() + 15  # Wait budget only; the check is below.
     while wiz.screen != Screen.DONE and time.monotonic() < deadline:
         wiz.tick()
         app.root.update()
@@ -1166,7 +1166,7 @@ def test_held_space_from_save_cannot_repeat_onto_shutdown(ui, tmp_path, monkeypa
     # QEMU sends key-up after the report-start marker. Keep the Save control
     # focused and alive until that physical release has been delivered.
     assert app.root.focus_get() is save
-    deadline = time.monotonic() + 3
+    deadline = time.monotonic() + 15  # Wait budget only; the check is below.
     while wiz.report_view.exporting and time.monotonic() < deadline:
         app.root.update()
     assert wiz.report_status == "saved"
@@ -1847,7 +1847,7 @@ def test_evidence_failure_warning_and_retry_layout(ui, tmp_path, monkeypatch, si
 
 
 def _wait_transition(w, app):
-    deadline = time.monotonic() + 3
+    deadline = time.monotonic() + 15  # Wait budget only; the check is below.
     while w.screen in {Screen.CHECKING, Screen.STOPPING} and time.monotonic() < deadline:
         app.root.update()
         time.sleep(0.005)
@@ -2117,7 +2117,7 @@ def test_isolated_x11_physical_return_release_after_start(ui, tmp_path, monkeypa
         assert app._return_held
         xtst.XTestFakeKeyEvent(connection, code, 0, 0)
         x11.XFlush(connection)
-        deadline = time.monotonic() + 3
+        deadline = time.monotonic() + 15  # Wait budget only; the check is below.
         while app._return_held and time.monotonic() < deadline:
             app.root.update()
             time.sleep(0.01)

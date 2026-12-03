@@ -1295,62 +1295,17 @@ def read_export_log(
         return b"", "unavailable"
     fd = -1
     primary_error: BaseException | None = None
+    close_failed = False
     try:
         try:
             fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         except OSError:
             return b"", "unavailable"
-        before = os.fstat(fd)
-        if (
-            not stat.S_ISREG(before.st_mode)
-            or before.st_uid != os.getuid()
-            or before.st_nlink != 1
-        ):
-            return b"", "unavailable"
-        truncated = before.st_size > MAX_LOG_BYTES
-        if truncated:
-            os.lseek(fd, before.st_size - MAX_LOG_BYTES, os.SEEK_SET)
-        chunks: list[bytes] = []
-        remaining = min(before.st_size, MAX_LOG_BYTES)
-        while remaining:
-            chunk = os.read(fd, min(65536, remaining))
-            if not chunk:
-                break
-            chunks.append(chunk)
-            remaining -= len(chunk)
-        after = os.fstat(fd)
-        if (
-            before.st_dev,
-            before.st_ino,
-            before.st_size,
-            before.st_mtime_ns,
-        ) != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns):
-            return b"", "unavailable"
-        raw_data = b"".join(chunks)
-        if len(raw_data) != min(before.st_size, MAX_LOG_BYTES):
-            return b"", "unavailable"
-        # Evidence hashes the UTF-8 text that the runner used for completion
-        # parsing. Recreate that normalization, then authenticate the exact
-        # suffix and export no mutable bytes on any mismatch.
-        for capture_bytes in (NWIPE_COMPLETION_LOG_BYTES, NWIPE_PROGRESS_LOG_BYTES):
-            capture_tail = raw_data[-capture_bytes:]
-            capture_data = capture_tail.decode("utf-8", errors="replace").encode("utf-8")
-            if (len(capture_data) == expected_size_bytes
-                    and hashlib.sha256(capture_data).hexdigest() == expected_sha256):
-                complete = not truncated and before.st_size <= capture_bytes
-                return capture_data, "complete" if complete else "tail"
-        normalized = raw_data.decode("utf-8", errors="replace").encode("utf-8")
-        if expected_size_bytes > len(normalized):
-            return b"", "unavailable"
-        data = normalized[-expected_size_bytes:]
-        if hashlib.sha256(data).hexdigest() != expected_sha256:
-            return b"", "unavailable"
-        complete = not truncated and expected_size_bytes == len(normalized)
-        return data, "complete" if complete else "tail"
+        result = _read_authenticated_log_fd(fd, expected_sha256, expected_size_bytes)
     except OSError:
         # The log is optional; failed metadata/seek/read operations must omit
         # it just like a failed open, without blocking the evidence export.
-        return b"", "unavailable"
+        result = (b"", "unavailable")
     except BaseException as exc:
         primary_error = exc
         raise
@@ -1359,9 +1314,67 @@ def read_export_log(
             try:
                 _close_report_fds(fd, primary_error=primary_error)
             except OSError:
-                # Failed close omits optional bytes, while an outstanding
-                # interruption or refusal keeps its original identity.
-                return b"", "unavailable"
+                # Raised only when nothing is outstanding: an interruption or
+                # refusal keeps its original identity (_finish_report_cleanup).
+                close_failed = True
+    if close_failed:
+        # Failed close omits optional bytes. Decided here, not by a return
+        # inside finally (PEP 765).
+        return b"", "unavailable"
+    return result
+
+
+def _read_authenticated_log_fd(
+    fd: int, expected_sha256: str, expected_size_bytes: int
+) -> tuple[bytes, str]:
+    """Read the authenticated suffix from read_export_log's open handle."""
+    before = os.fstat(fd)
+    if (
+        not stat.S_ISREG(before.st_mode)
+        or before.st_uid != os.getuid()
+        or before.st_nlink != 1
+    ):
+        return b"", "unavailable"
+    truncated = before.st_size > MAX_LOG_BYTES
+    if truncated:
+        os.lseek(fd, before.st_size - MAX_LOG_BYTES, os.SEEK_SET)
+    chunks: list[bytes] = []
+    remaining = min(before.st_size, MAX_LOG_BYTES)
+    while remaining:
+        chunk = os.read(fd, min(65536, remaining))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    after = os.fstat(fd)
+    if (
+        before.st_dev,
+        before.st_ino,
+        before.st_size,
+        before.st_mtime_ns,
+    ) != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns):
+        return b"", "unavailable"
+    raw_data = b"".join(chunks)
+    if len(raw_data) != min(before.st_size, MAX_LOG_BYTES):
+        return b"", "unavailable"
+    # Evidence hashes the UTF-8 text that the runner used for completion
+    # parsing. Recreate that normalization, then authenticate the exact
+    # suffix and export no mutable bytes on any mismatch.
+    for capture_bytes in (NWIPE_COMPLETION_LOG_BYTES, NWIPE_PROGRESS_LOG_BYTES):
+        capture_tail = raw_data[-capture_bytes:]
+        capture_data = capture_tail.decode("utf-8", errors="replace").encode("utf-8")
+        if (len(capture_data) == expected_size_bytes
+                and hashlib.sha256(capture_data).hexdigest() == expected_sha256):
+            complete = not truncated and before.st_size <= capture_bytes
+            return capture_data, "complete" if complete else "tail"
+    normalized = raw_data.decode("utf-8", errors="replace").encode("utf-8")
+    if expected_size_bytes > len(normalized):
+        return b"", "unavailable"
+    data = normalized[-expected_size_bytes:]
+    if hashlib.sha256(data).hexdigest() != expected_sha256:
+        return b"", "unavailable"
+    complete = not truncated and expected_size_bytes == len(normalized)
+    return data, "complete" if complete else "tail"
 
 
 def _block_rdev(path: str) -> int:

@@ -194,6 +194,44 @@ def _same_file(path, expected, before):
     return None if digest.hexdigest() == expected["sha256"] else "contents differ"
 
 
+def _entry_identity(path):
+    """Return (device, inode) for the entry a name opens, or None if unknown."""
+    try:
+        metadata = os.lstat(path)
+    except OSError as exc:
+        raise NotVerifiable(f"could not read stick entry {path}") from exc
+    return (metadata.st_dev, metadata.st_ino) if metadata.st_ino else None
+
+
+def _report_shared_entries(ignored_paths, checked_paths, ignored, changed, extra):
+    """An ignored OS-file name must never open a release file or folder.
+
+    On FAT a hand-made folder entry can carry a skipped long name (for example
+    ``._x``) with a short 8.3 name that equals a release file's name. A lookup
+    by the release name may then open that entry. Both names then lead to the
+    same entry, so its identity matches; the stick is not the release.
+    """
+    if not ignored_paths:
+        return
+    owners = {}
+    for rel, path in ignored_paths.items():
+        identity = _entry_identity(path)
+        if identity is not None:
+            owners.setdefault(identity, []).append(rel)
+    for release_path, path in sorted(checked_paths.items()):
+        for rel in owners.get(_entry_identity(path), []):
+            changed.append(
+                {
+                    "path": release_path,
+                    "reason": f"same folder entry as the ignored name {rel} "
+                    "(FAT short-name alias)",
+                }
+            )
+            if rel in ignored:
+                ignored.remove(rel)
+                extra.append(rel)
+
+
 def check_stick(root, files):
     """Compare the folder tree with the authenticated list. Read-only."""
     expected = {media_path_key(entry["path"]): entry for entry in files}
@@ -204,6 +242,7 @@ def check_stick(root, files):
     seen, to_hash = set(), []
     changed, extra, ignored = [], [], []
     unexpected_dirs = []
+    ignored_paths, checked_paths = {}, {}
     pending = [(root, "")]
     while pending:
         directory, prefix = pending.pop()
@@ -229,6 +268,7 @@ def check_stick(root, files):
                 and _is_os_metadata(child.name, not prefix, is_dir)
             ):
                 ignored.append(rel + "/" if is_dir else rel)
+                ignored_paths[ignored[-1]] = child.path
                 continue
             if key in seen:  # Same name in another case: FAT cannot hold both.
                 extra.append(rel)
@@ -244,9 +284,11 @@ def check_stick(root, files):
                     )
                 else:
                     to_hash.append((expected[key], child.path, metadata))
+                    checked_paths[expected[key]["path"]] = child.path
             elif key in expected_dirs:
                 if is_dir:
                     pending.append((child.path, rel + "/"))
+                    checked_paths[rel + "/"] = child.path
                 else:
                     changed.append({"path": rel + "/", "reason": "expected a folder"})
             elif is_dir:
@@ -268,6 +310,7 @@ def check_stick(root, files):
             raise NotVerifiable(f"could not read stick file {entry['path']}") from exc
         if reason:
             changed.append({"path": entry["path"], "reason": reason})
+    _report_shared_entries(ignored_paths, checked_paths, ignored, changed, extra)
     missing = [entry["path"] for key, entry in expected.items() if key not in seen]
     return {
         "files_checked": len(files),
