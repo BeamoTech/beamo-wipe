@@ -529,21 +529,23 @@ for forbidden in nano less iproute2 pciutils usbutils eject gcc git; do
   fi
 done
 # Hardware support: the LTS 6.12 kernel, display/audio/USB firmware,
-# CPU microcode and console keymaps must all be installed. No radio firmware
-# package (firmware-misc-nonfree's few legacy radio files are documented).
+# CPU microcode and console keymaps must all be installed, plus the Wi-Fi
+# firmware of the main laptop vendors (Notion Ref 186, D186-3; used only by an
+# install journey). No catch-all firmware and no Bluetooth or modem stack.
 for required in console-data firmware-amd-graphics firmware-intel-graphics \
     firmware-nvidia-graphics firmware-misc-nonfree firmware-intel-misc \
     firmware-sof-signed firmware-intel-sound firmware-cirrus intel-microcode \
-    amd64-microcode; do
+    amd64-microcode firmware-iwlwifi firmware-atheros firmware-brcm80211 \
+    firmware-realtek firmware-mediatek; do
   if ! dpkg-query --admindir="$SQUASH_MOUNT/var/lib/dpkg" -W -f='${db:Status-Abbrev}' "$required" 2>/dev/null | grep -q '^ii'; then
     echo "hardware support package missing from ISO: $required" >&2
     exit 2
   fi
 done
-for radio in firmware-iwlwifi firmware-atheros firmware-brcm80211 firmware-realtek \
-    firmware-mediatek firmware-libertas; do
+for radio in firmware-libertas firmware-linux-nonfree firmware-linux bluez \
+    modemmanager network-manager wpasupplicant; do
   if dpkg-query --admindir="$SQUASH_MOUNT/var/lib/dpkg" -W -f='${db:Status-Abbrev}' "$radio" 2>/dev/null | grep -q '^ii'; then
-    echo "radio firmware present in ISO: $radio" >&2
+    echo "catch-all firmware or radio stack present in ISO: $radio" >&2
     exit 2
   fi
 done
