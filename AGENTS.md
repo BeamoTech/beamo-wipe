@@ -120,6 +120,28 @@ Nested Docker requires `fuse-overlayfs` in `/etc/docker/daemon.json`; `/dev/kvm`
 
 Any change to disk selection or nwipe flags is a `safety:` commit and needs a test.
 
+**Three-mode laws (Ref 184, decided 2026-12-04, `docs/decisions/refs-184-198-decisions.md`).** These apply
+as each mode is built. Until a mode exists, the rules above are the whole law for it.
+
+- L3: never erase, partition, format or install onto the boot USB, and never offer it as a target. Beamo Wipe may
+  write files only inside its own reserved state and OS-cache file systems (partitions 2 and 3 of the identified
+  boot disk on a full-layout stick, Ref 185). It never changes the USB's partition table or partition 1 at runtime.
+- L4: while boot identity is uncertain there is no erase target, no install target and no backup destination.
+- L6: one review screen lists every disk to be erased (model, size, last four of the serial). The owner box, the
+  exact token, the five-second countdown and **Erase now** cover that exact set; any change to it cancels the
+  authorization. Multi-disk erases run one nwipe process at a time.
+- L7: rediscover before every destructive write, including every installer write.
+- L11/D11: install only after a verified erase method in the same journey, and after a restart only with
+  rediscovery and a fresh **Install now**. Never after a failed or stopped erase, and never after `zero`.
+- N1: the replacement OS is verified against the release-embedded catalog before the final authorization screen.
+- N2: a backup destination is protected like the boot USB for the whole session.
+- N3: saved state is untrusted: integrity-checked, bound to this computer and disks, expiring, discarded on doubt.
+  A journal, plan or profile never authorizes anything.
+- N4: answer files and first-boot scripts are generated in memory, hold no secrets, and are written only to the
+  installed disk during the install step.
+- N5: no update, catalog change or download during final authorization, erase, outcome gate or install.
+- Network only in Erase and install, off until Connect; no inbound services, telemetry or accounts.
+
 ## Layout
 
 - `src/beamo_wipe/` — wizard, discover, safety, nwipe_runner

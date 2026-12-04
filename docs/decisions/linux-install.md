@@ -1,5 +1,10 @@
 # Design record: installing Linux after a verified erase (Notion Ref 194)
 
+> **Update 2026-12-04: DECIDED.** Every owner decision in this record was made on
+> 2026-12-04 under the owner's delegation; see
+> [refs-184-198-decisions.md](refs-184-198-decisions.md). Where that record differs
+> from a recommendation below, that record wins. Build status is tracked there.
+
 > **Status: PROPOSAL — design only, nothing adopted or built.** Prepared
 > 2026-11-20 by Claude (Opus 5.5) from the Notion Ref 194 title, the Ref 184
 > record (`docs/decisions/three-mode-architecture.md`: state 9, L7, L11,
