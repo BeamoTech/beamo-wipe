@@ -321,6 +321,10 @@ PY
   fi
   log "controlled QEMU verification (disposable qcow2, TCG where KVM absent)"
   ./scripts/build-usb-image.sh
+  # Ref 185 (D185-1): the full-layout image, built from the same verified system image.
+  python3 scripts/build_full_layout_image.py \
+    "dist/beamo-wipe-${BEAMO_WIPE_VERSION:-0.2.17}-amd64.img" \
+    "dist/beamo-wipe-${BEAMO_WIPE_VERSION:-0.2.17}-amd64-full.img"
   local qemu_code=0
   BEAMO_WIPE_VERSION="${BEAMO_WIPE_VERSION:-0.2.17}" ./scripts/qemu-verify.sh || qemu_code=$?
   # Copy private temporary evidence into the ignored workspace directory for

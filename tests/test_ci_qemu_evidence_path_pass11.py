@@ -13,6 +13,7 @@ def test_qemu_evidence_path_link_is_rejected_before_child_runs(tmp_path):
     builder = scripts / "build-usb-image.sh"
     builder.write_text("#!/bin/sh\nexit 0\n")
     builder.chmod(0o755)
+    (scripts / "build_full_layout_image.py").write_text("raise SystemExit(0)\n")  # Ref 185 full-layout step
     verifier = scripts / "qemu-verify.sh"
     verifier.write_text(
         "#!/bin/sh\n"

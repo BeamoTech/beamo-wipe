@@ -32,6 +32,6 @@ def test_uefi_probes_use_available_ovmf_firmware(tmp_path, has_vars):
     proc = subprocess.run(["bash", "-c", harness], capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
     lines = proc.stdout.splitlines()
-    for case in ("uefi", "uefi-usb", "uefi-speech-usb"):
+    for case in ("uefi", "uefi-usb", "uefi-full-usb", "uefi-speech-usb"):
         flag = "-drive " if has_vars else "-bios "
         assert any(line.startswith(case + " ") and flag in line for line in lines)

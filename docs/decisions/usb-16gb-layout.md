@@ -4,6 +4,9 @@
 > 2026-12-04 under the owner's delegation; see
 > [refs-184-198-decisions.md](refs-184-198-decisions.md). Where that record differs
 > from a recommendation below, that record wins. Build status is tracked there.
+> Part 1 is built: `scripts/build_full_layout_image.py` (the full-layout image
+> from the system image), `src/beamo_wipe/usb_layout.py` (read-only resolver of
+> the identified boot disk's partitions) and the BIOS and UEFI QEMU boots.
 
 > **Status: PROPOSAL — design only, nothing adopted or built.** Prepared
 > 2026-11-19 by Claude (Opus 5.5) from the Notion Ref 185 title and the
