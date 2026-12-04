@@ -20,7 +20,8 @@ used; erasing still works exactly as before.
 
 This module only reads lsblk data that discovery already collected, plus
 each boot-disk partition's start sector from sysfs when lsblk did not give
-it. It never mounts, writes or changes a partition table.
+it. It never mounts, writes or changes a partition table. Mounting and the
+D185-4 re-create live in usb_areas.py.
 """
 
 from __future__ import annotations
@@ -71,6 +72,14 @@ class PartitionSpec:
     size: int
     fstype: str
 
+
+# The reserved areas' ext4 format, shared by the image builder and the
+# D185-4 re-create (usb_areas.py) so both make the same file system.
+EXT4_FEATURES = (
+    "none,has_journal,ext_attr,resize_inode,dir_index,filetype,extent,flex_bg,"
+    "sparse_super,large_file,huge_file,dir_nlink,extra_isize,64bit,metadata_csum"
+)
+EXT4_CACHE_BYTES_PER_INODE = 4 * MIB
 
 SYSTEM = PartitionSpec(1, SYSTEM_LABEL, TYPE_FAT32_LBA, SYSTEM_START, SYSTEM_BYTES, "vfat")
 STATE = PartitionSpec(2, STATE_LABEL, TYPE_LINUX, STATE_START, STATE_BYTES, "ext4")
@@ -226,6 +235,44 @@ def resolve(blockdevices: Sequence[Dict[str, Any]], boot_path: Optional[str], *,
                    for node, spec in ((state, STATE), (cache, CACHE)))
         return Areas(LAYOUT_DAMAGED if ours else LAYOUT_UNKNOWN, reasons=tuple(reasons))
     return Areas(LAYOUT_FULL, state=_path(state), cache=_path(cache))
+
+
+def area_partition(
+    blockdevices: Sequence[Dict[str, Any]], boot_path: Optional[str], spec: PartitionSpec, *,
+    start_of: StartOf = sysfs_start,
+) -> Optional[str]:
+    """Path of reserved partition ``spec`` on the identified boot disk, by shape only.
+
+    Used by the D185-4 re-create, whose target has lost its file system.
+    The partition must still be provably this disk's own partition in its
+    place, exactly as ``resolve`` requires for "damaged": lsblk type "part",
+    this disk's signature and its entry number, MBR type, start and exact size.
+    Partition 1 must still be the intact system partition of the same table.
+    File system and label are not required. Partition 1 is never returned.
+    """
+    if spec.number == SYSTEM.number or spec not in (STATE, CACHE) or not boot_path:
+        return None
+    disk = _find_disk(blockdevices, boot_path)
+    if disk is None:
+        return None
+    numbered: dict[int, Dict[str, Any]] = {}
+    for child in (c for c in disk.get("children") or () if isinstance(c, dict)):
+        ids = _partuuid_parts(child)
+        if ids is None or ids[1] in numbered:
+            return None
+        numbered[ids[1]] = child
+    if set(numbered) != {1, 2, 3}:
+        return None
+    system, node = numbered[1], numbered[spec.number]
+    signature = (_partuuid_parts(system) or ("", 0))[0]
+    if not (
+        _matches(system, SYSTEM, signature, start_of)
+        and _identity_ok(node, spec, signature)
+        and _shape_ok(node, spec, start_of)
+    ):
+        return None
+    path = _path(node)
+    return path if path.startswith("/dev/") and path != _path(system) else None
 
 
 MARKERS = {

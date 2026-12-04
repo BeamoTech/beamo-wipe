@@ -147,6 +147,9 @@ as each mode is built. Until a mode exists, the rules above are the whole law fo
 ## Layout
 
 - `src/beamo_wipe/` — wizard, discover, safety, nwipe_runner
+- `src/beamo_wipe/usb_layout.py` (read-only) and `usb_areas.py` — the boot
+  stick's reserved areas (Ref 185). `usb_areas.py` is the only code that
+  writes to the boot USB, inside partitions 2 and 3 only (L3, D185-4).
 - `./preview` — local Tk / `--web` gallery (not shipped as a wipe tool)
 - `helper/index.html` — boot-menu helper (does not wipe)
 - `packaging/live/` — live-build config, Dockerized by `scripts/build-iso.sh`

@@ -9,6 +9,10 @@
 > the identified boot disk's partitions) and the BIOS and UEFI QEMU boots, with
 > the stick writable so only its boot identity can hide it. §6 below is the
 > original plan; where part 1 put the work elsewhere, the note under §6 says so.
+> Part 2 is built: `src/beamo_wipe/usb_areas.py` follows §5. It mounts only
+> partitions 2 and 3 of the identified boot disk, verifies each mount and
+> writes files atomically through a checked descriptor. It also does the
+> D185-4 re-create, with the owner's consent, inside one intact partition.
 
 > **Original status (2026-11-19, superseded by the update above): PROPOSAL —
 > design only, nothing adopted or built.** Prepared

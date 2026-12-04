@@ -1,0 +1,491 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Notion Ref 185 part 2: mounting, file I/O and the D185-4 re-create of the reserved areas.
+
+Everything here runs on fake lsblk data, fake mount tables, fake tool runners
+and regular files. No device is mounted, formatted or written.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from beamo_wipe import usb_areas as A
+from beamo_wipe import usb_layout as L
+
+SIG = "a1b2c3d4"
+BOOT = "/dev/sda"
+
+
+STARTS = {spec.number: spec.start for spec in L.FULL_LAYOUT}
+
+
+def part(number: int, *, label: str, fstype: str, mbr_type: str, size: int, sig: str = SIG,
+         name: str = "sda") -> dict:
+    return {
+        "name": f"{name}{number}", "path": f"/dev/{name}{number}", "type": "part",
+        "label": label, "fstype": fstype, "parttype": mbr_type, "size": size,
+        "partuuid": f"{sig}-{number:02d}", "start": STARTS.get(number, 0) // L.SECTOR,
+    }
+
+
+def system_part(**kw) -> dict:
+    for key, value in (("label", L.SYSTEM_LABEL), ("fstype", "vfat"), ("mbr_type", "0x0c"),
+                       ("size", L.SYSTEM_BYTES)):
+        kw.setdefault(key, value)
+    return part(1, **kw)
+
+
+def state_part(**kw) -> dict:
+    kw.setdefault("label", L.STATE_LABEL)
+    kw.setdefault("fstype", "ext4")
+    kw.setdefault("size", L.STATE_BYTES)
+    return part(2, mbr_type="0x83", **kw)
+
+
+def cache_part(**kw) -> dict:
+    kw.setdefault("label", L.CACHE_LABEL)
+    kw.setdefault("fstype", "ext4")
+    kw.setdefault("size", L.CACHE_BYTES)
+    return part(3, mbr_type="0x83", **kw)
+
+
+def disk(children: list[dict], *, path: str = BOOT) -> list[dict]:
+    name = path.rsplit("/", 1)[1]
+    return [{"name": name, "path": path, "type": "disk", "size": 16_000_000_000,
+             "children": children}]
+
+
+def full() -> list[dict]:
+    return disk([system_part(), state_part(), cache_part()])
+
+
+class Tools:
+    """Records every tool call; answers with fixed return codes."""
+
+    def __init__(self, codes: dict[str, int] | None = None, after=None) -> None:
+        self.calls: list[list[str]] = []
+        self.codes = codes or {}
+        self.after = after
+
+    def __call__(self, argv):
+        argv = list(argv)
+        self.calls.append(argv)
+        if self.after:
+            self.after(argv)
+        return self.codes.get(argv[0], 0)
+
+
+def mountinfo_row(source: str, mountpoint: str, *, fstype: str = "ext4",
+                  options: str = "rw,nosuid,nodev,noexec,noatime", dev: str = "8:2",
+                  mount_id: int = 40) -> str:
+    return f"{mount_id} 1 {dev} / {mountpoint} {options} shared:1 - {fstype} {source} rw,data=journal"
+
+
+def never(_path: str) -> bool:
+    return False
+
+
+def always(_path: str) -> bool:
+    return True
+
+
+# --- finding the areas --------------------------------------------------------
+
+
+def test_area_requires_a_full_layout_on_the_boot_disk():
+    areas = L.resolve(full(), BOOT)
+    state = A.area(areas, A.STATE, BOOT)
+    assert state == A.Area(A.STATE, "/dev/sda2", A.MOUNT_ROOT / "state")
+    assert A.area(areas, A.CACHE, BOOT).device == "/dev/sda3"
+    with pytest.raises(A.AreaError) as error:
+        A.area(L.resolve(disk([system_part()]), BOOT), A.STATE, BOOT)
+    assert error.value.code == A.E_NOT_FULL_LAYOUT
+    with pytest.raises(A.AreaError) as error:
+        A.area(areas, "system", BOOT)
+    assert error.value.code == A.E_BAD_AREA
+
+
+def test_area_device_must_be_that_partition_of_the_boot_disk():
+    forged = L.Areas(L.LAYOUT_FULL, state="/dev/nvme0n1p2", cache="/dev/sda3")
+    with pytest.raises(A.AreaError) as error:
+        A.area(forged, A.STATE, BOOT)
+    assert error.value.code == A.E_NOT_ON_BOOT_DISK
+    nvme = L.Areas(L.LAYOUT_FULL, state="/dev/nvme0n1p2", cache="/dev/nvme0n1p3")
+    assert A.area(nvme, A.STATE, "/dev/nvme0n1").device == "/dev/nvme0n1p2"
+    swapped = L.Areas(L.LAYOUT_FULL, state="/dev/sda3", cache="/dev/sda2")
+    with pytest.raises(A.AreaError):
+        A.area(swapped, A.STATE, BOOT)
+
+
+def test_area_partition_finds_a_damaged_area_by_shape_only():
+    damaged = disk([system_part(), state_part(fstype="vfat", label="NEW VOLUME"), cache_part()])
+    assert L.area_partition(damaged, BOOT, L.STATE) == "/dev/sda2"
+    assert L.area_partition(damaged, BOOT, L.CACHE) == "/dev/sda3"
+    assert L.area_partition(damaged, BOOT, L.SYSTEM) is None
+    assert L.area_partition(damaged, None, L.STATE) is None
+    assert L.area_partition(damaged, "/dev/sdb", L.STATE) is None
+
+
+@pytest.mark.parametrize(
+    "children",
+    [
+        [system_part(), state_part(size=L.STATE_BYTES - L.MIB), cache_part()],
+        [system_part(), {**state_part(), "parttype": "0x07"}, cache_part()],
+        [system_part(), {**state_part(), "start": L.STATE_START // L.SECTOR + 2048}, cache_part()],  # moved
+        [{**system_part(), "start": 4096}, state_part(), cache_part()],
+        [system_part(), {**state_part(), "start": None}, cache_part()],
+        [system_part(), state_part(sig="ffffffff"), cache_part()],
+        [system_part(fstype="ntfs"), state_part(), cache_part()],
+        # The system partition is checked as fully as resolve() checks it.
+        [system_part(label="EVIL"), state_part(), cache_part()],
+        [{**system_part(), "type": "disk"}, state_part(), cache_part()],
+        [system_part(), {**state_part(), "type": "disk"}, cache_part()],
+        [system_part(), state_part()],
+        [system_part(), state_part(), cache_part(), part(4, label="", fstype="", mbr_type="0x83", size=L.MIB)],
+    ],
+)
+def test_area_partition_refuses_a_changed_partition_table(children):
+    assert L.area_partition(disk(children), BOOT, L.STATE) is None
+
+
+# --- mounting -----------------------------------------------------------------
+
+
+def _target(tmp_path: Path) -> A.Area:
+    return A.Area(A.STATE, "/dev/sda2", tmp_path / "beamo" / "state")
+
+
+def test_mount_uses_fixed_safe_options_and_verifies_the_result(tmp_path):
+    target = _target(tmp_path)
+    table = {"text": ""}
+
+    def after(argv):
+        if argv[0] == "mount":
+            table["text"] = mountinfo_row(target.device, str(target.mountpoint))
+
+    tools = Tools(after=after)
+    assert A.mount(target, run=tools, mountinfo=lambda: table["text"], block=always) == target.mountpoint
+    assert tools.calls == [[
+        "mount", "-t", "ext4", "-o", "nosuid,nodev,noexec,noatime,data=journal",
+        "--", "/dev/sda2", str(target.mountpoint),
+    ]]
+    info = os.stat(target.mountpoint)
+    assert oct(info.st_mode & 0o777) == oct(0o700)
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        lambda t: "",
+        lambda t: mountinfo_row("/dev/sdb2", str(t.mountpoint)),
+        lambda t: mountinfo_row(t.device, str(t.mountpoint), fstype="vfat"),
+        lambda t: mountinfo_row(t.device, str(t.mountpoint), options="rw,nodev,noexec"),
+        lambda t: mountinfo_row(t.device, str(t.mountpoint)) + "\n"
+        + mountinfo_row("tmpfs", str(t.mountpoint), fstype="tmpfs", mount_id=41),
+    ],
+)
+def test_an_unverified_mount_is_undone_and_refused(tmp_path, row):
+    target = _target(tmp_path)
+    table = {"text": ""}
+
+    def after(argv):
+        if argv[0] == "mount":
+            table["text"] = row(target)
+
+    tools = Tools(after=after)
+    with pytest.raises(A.AreaError) as error:
+        A.mount(target, run=tools, mountinfo=lambda: table["text"], block=always)
+    assert error.value.code == A.E_MOUNT_NOT_VERIFIED
+    assert tools.calls[-1] == ["umount", "--", str(target.mountpoint)]
+
+
+def test_mount_refuses_a_non_block_device_or_a_busy_area(tmp_path):
+    target = _target(tmp_path)
+    tools = Tools()
+    with pytest.raises(A.AreaError) as error:
+        A.mount(target, run=tools, mountinfo=lambda: "", block=never)
+    assert error.value.code == A.E_NOT_BLOCK_DEVICE
+    elsewhere = mountinfo_row(target.device, "/media/somewhere")
+    with pytest.raises(A.AreaError) as error:
+        A.mount(target, run=tools, mountinfo=lambda: elsewhere, block=always)
+    assert error.value.code == A.E_ALREADY_MOUNTED
+    assert tools.calls == []
+
+
+def test_mount_failure_is_reported(tmp_path):
+    target = _target(tmp_path)
+    with pytest.raises(A.AreaError) as error:
+        A.mount(target, run=Tools({"mount": 32}), mountinfo=lambda: "", block=always)
+    assert error.value.code == A.E_MOUNT_FAILED
+
+
+def test_mountpoint_must_be_a_private_empty_directory(tmp_path):
+    target = _target(tmp_path)
+    target.mountpoint.parent.mkdir()
+    (tmp_path / "elsewhere").mkdir()
+    target.mountpoint.symlink_to(tmp_path / "elsewhere")
+    with pytest.raises(A.AreaError) as error:
+        A.mount(target, run=Tools(), mountinfo=lambda: "", block=always)
+    assert error.value.code == A.E_UNSAFE_MOUNTPOINT
+    target.mountpoint.unlink()
+    target.mountpoint.mkdir()
+    (target.mountpoint / "leftover").write_bytes(b"x")
+    with pytest.raises(A.AreaError) as error:
+        A.mount(target, run=Tools(), mountinfo=lambda: "", block=always)
+    assert error.value.code == A.E_UNSAFE_MOUNTPOINT
+
+
+def test_unmount_only_its_own_mount(tmp_path):
+    target = _target(tmp_path)
+    tools = Tools()
+    A.unmount(target, run=tools, mountinfo=lambda: "")
+    assert tools.calls == []
+    A.unmount(target, run=tools, mountinfo=lambda: mountinfo_row(target.device, str(target.mountpoint)))
+    assert tools.calls == [["umount", "--", str(target.mountpoint)]]
+    with pytest.raises(A.AreaError) as error:
+        A.unmount(target, run=tools, mountinfo=lambda: mountinfo_row("/dev/sdb1", str(target.mountpoint)))
+    assert error.value.code == A.E_UNEXPECTED_MOUNT
+    with pytest.raises(A.AreaError) as error:
+        A.unmount(target, run=Tools({"umount": 32}),
+                  mountinfo=lambda: mountinfo_row(target.device, str(target.mountpoint)))
+    assert error.value.code == A.E_UNMOUNT_FAILED
+
+
+def test_check_is_read_only_and_refuses_a_mounted_area(tmp_path):
+    target = _target(tmp_path)
+    tools = Tools()
+    assert A.check(target, run=tools, mountinfo=lambda: "", block=always) is True
+    assert tools.calls == [["e2fsck", "-f", "-n", "--", "/dev/sda2"]]
+    assert A.check(target, run=Tools({"e2fsck": 4}), mountinfo=lambda: "", block=always) is False
+    with pytest.raises(A.AreaError):
+        A.check(target, run=tools, mountinfo=lambda: mountinfo_row("/dev/sda2", "/x"), block=always)
+
+
+def test_mountinfo_parser_handles_escapes_and_bad_rows():
+    text = "\n".join([
+        r"40 1 8:2 / /run/beamo/state\040x rw,nosuid shared:1 - ext4 /dev/sda2 rw,data=journal",
+        "garbage",
+        "41 1 bad / /x rw - ext4 /dev/sdb1 rw",
+    ])
+    (entry,) = A.parse_mountinfo(text)
+    assert entry.mountpoint == "/run/beamo/state x"
+    assert entry.dev == (8, 2) and "data=journal" in entry.options and "nosuid" in entry.options
+
+
+# --- D185-4 re-create ------------------------------------------------------------
+
+
+def consent(name=A.STATE, boot=BOOT):
+    return A.RecreateConsent(area=name, boot_path=boot)
+
+
+def test_recreate_damaged_area_runs_exactly_the_format_commands():
+    damaged = disk([system_part(), state_part(fstype="vfat", label="NEW VOLUME"), cache_part()])
+    tools = Tools()
+    assert A.recreate(damaged, BOOT, A.STATE, consent(), run=tools, mountinfo=lambda: "", block=always) == "/dev/sda2"
+    assert tools.calls == [
+        A.mkfs_argv(A.STATE, "/dev/sda2"),
+        ["tune2fs", "-o", "journal_data", "--", "/dev/sda2"],
+        ["e2fsck", "-f", "-n", "--", "/dev/sda2"],
+    ]
+    written = [call[-1] for call in tools.calls]
+    assert set(written) == {"/dev/sda2"}  # never the disk, partition 1 or the cache
+
+
+def test_recreate_of_an_intact_looking_area_needs_a_failed_check():
+    tools = Tools()
+    with pytest.raises(A.AreaError) as error:
+        A.recreate(full(), BOOT, A.CACHE, consent(A.CACHE), run=tools, mountinfo=lambda: "", block=always)
+    assert error.value.code == A.E_AREA_HEALTHY
+    assert tools.calls == [["e2fsck", "-f", "-n", "--", "/dev/sda3"]]
+    corrupt = Tools({"e2fsck": 4})
+    with pytest.raises(A.AreaError) as error:
+        # The check fails, mkfs runs, and the final verification also fails here.
+        A.recreate(full(), BOOT, A.CACHE, consent(A.CACHE), run=corrupt, mountinfo=lambda: "", block=always)
+    assert error.value.code == A.E_RECREATE_NOT_VERIFIED
+    assert corrupt.calls[1] == A.mkfs_argv(A.CACHE, "/dev/sda3")
+
+
+@pytest.mark.parametrize(
+    "bad_consent",
+    [None, consent(A.CACHE), consent(A.STATE, "/dev/sdb"), consent(A.STATE, "")],
+)
+def test_recreate_needs_consent_for_exactly_this_area_and_boot_disk(bad_consent):
+    damaged = disk([system_part(), state_part(fstype=""), cache_part()])
+    tools = Tools()
+    with pytest.raises(A.AreaError) as error:
+        A.recreate(damaged, BOOT, A.STATE, bad_consent, run=tools, mountinfo=lambda: "", block=always)
+    assert error.value.code == A.E_NO_CONSENT
+    assert tools.calls == []
+
+
+@pytest.mark.parametrize(
+    ("devices", "boot", "name", "code"),
+    [
+        # Resized, retyped or moved partitions are never formatted.
+        (disk([system_part(), state_part(size=L.STATE_BYTES * 2), cache_part()]), BOOT, A.STATE,
+         A.E_RECREATE_NOT_ALLOWED),
+        (disk([system_part(), {**state_part(), "parttype": "0x07"}, cache_part()]), BOOT, A.STATE,
+         A.E_RECREATE_NOT_ALLOWED),
+        # A system-only stick has no area to repair.
+        (disk([system_part()]), BOOT, A.STATE, A.E_RECREATE_NOT_ALLOWED),
+        # A look-alike layout on another disk is never touched.
+        (disk([system_part(), state_part(fstype=""), cache_part()], path="/dev/sdb"), BOOT, A.STATE,
+         A.E_RECREATE_NOT_ALLOWED),
+        # Partition 1 is never a target.
+        (full(), BOOT, "system", A.E_BAD_AREA),
+    ],
+)
+def test_recreate_refuses_anything_but_an_intact_partition(devices, boot, name, code):
+    tools = Tools()
+    with pytest.raises(A.AreaError) as error:
+        A.recreate(devices, boot, name, consent(name), run=tools, mountinfo=lambda: "", block=always)
+    assert error.value.code == code
+    assert tools.calls == []
+
+
+def test_recreate_refuses_a_mounted_or_missing_device():
+    damaged = disk([system_part(), state_part(fstype=""), cache_part()])
+    with pytest.raises(A.AreaError) as error:
+        A.recreate(damaged, BOOT, A.STATE, consent(), run=Tools(),
+                   mountinfo=lambda: mountinfo_row("/dev/sda2", "/media/x"), block=always)
+    assert error.value.code == A.E_ALREADY_MOUNTED
+    with pytest.raises(A.AreaError) as error:
+        A.recreate(damaged, BOOT, A.STATE, consent(), run=Tools(), mountinfo=lambda: "", block=never)
+    assert error.value.code == A.E_NOT_BLOCK_DEVICE
+
+
+def test_mkfs_failure_stops_before_anything_else():
+    damaged = disk([system_part(), state_part(fstype=""), cache_part()])
+    tools = Tools({"mkfs.ext4": 1})
+    with pytest.raises(A.AreaError) as error:
+        A.recreate(damaged, BOOT, A.STATE, consent(), run=tools, mountinfo=lambda: "", block=always)
+    assert error.value.code == A.E_MKFS_FAILED
+    assert len(tools.calls) == 1
+
+
+def test_mkfs_argv_matches_the_image_builder_format():
+    state = A.mkfs_argv(A.STATE, "/dev/sda2")
+    cache = A.mkfs_argv(A.CACHE, "/dev/sda3")
+    assert state[-2:] == ["--", "/dev/sda2"] and cache[-2:] == ["--", "/dev/sda3"]
+    assert state.count("-F") == 1  # one -F still refuses a mounted device
+    assert L.EXT4_FEATURES in state and L.STATE_LABEL in state and "-i" not in state
+    assert cache[cache.index("-i") + 1] == str(L.EXT4_CACHE_BYTES_PER_INODE)
+
+
+@pytest.mark.skipif(shutil.which("mkfs.ext4") is None or shutil.which("blkid") is None,
+                    reason="needs e2fsprogs and blkid")
+def test_recreated_file_system_is_what_the_resolver_expects(tmp_path):
+    """Run the real mkfs command on a regular file the size of the state area."""
+    image = tmp_path / "state.img"
+    with image.open("xb") as stream:
+        stream.truncate(L.STATE_BYTES)
+    env = {"PATH": os.environ.get("PATH", "/usr/sbin:/usr/bin:/sbin:/bin"), "LC_ALL": "C",
+           "MKE2FS_CONFIG": "/dev/null"}
+    subprocess.run(A.mkfs_argv(A.STATE, str(image)), check=True, env=env)  # noqa: S603
+    subprocess.run(["tune2fs", "-o", "journal_data", "--", str(image)],  # noqa: S603, S607
+                   check=True, env=env, stdout=subprocess.DEVNULL)
+    subprocess.run(["e2fsck", "-f", "-n", "--", str(image)], check=True, env=env,  # noqa: S603, S607
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    probe = subprocess.run(["blkid", "-p", "-o", "export", str(image)],  # noqa: S603, S607
+                           capture_output=True, text=True, check=True).stdout
+    assert "TYPE=ext4" in probe and f"LABEL={L.STATE_LABEL}" in probe
+
+
+# --- file I/O on a mounted area ---------------------------------------------------
+
+
+def _mounted(tmp_path: Path) -> tuple[A.Area, callable]:
+    root = tmp_path / "area"
+    root.mkdir()
+    info = os.stat(root)
+    dev = f"{os.major(info.st_dev)}:{os.minor(info.st_dev)}"
+    target = A.Area(A.STATE, "/dev/sda2", root)
+    row = mountinfo_row(target.device, str(root), dev=dev)
+    return target, (lambda: row)
+
+
+def test_write_read_and_remove_round_trip(tmp_path):
+    target, table = _mounted(tmp_path)
+    A.write_file(target, "journal.json", b'{"v":1}', mountinfo=table)
+    A.write_file(target, "journal.json", b'{"v":2}', mountinfo=table)
+    assert A.read_file(target, "journal.json", limit=64, mountinfo=table) == b'{"v":2}'
+    assert sorted(os.listdir(target.mountpoint)) == ["journal.json"]  # no temporary left
+    assert oct(os.stat(target.mountpoint / "journal.json").st_mode & 0o777) == oct(0o600)
+    assert A.read_file(target, "absent", limit=64, mountinfo=table) is None
+    A.remove_file(target, "journal.json", mountinfo=table)
+    A.remove_file(target, "journal.json", mountinfo=table)
+    assert os.listdir(target.mountpoint) == []
+    assert A.free_bytes(target, mountinfo=table) > 0
+
+
+@pytest.mark.parametrize("name", ["", "../x", "a/b", ".hidden", "x.tmp", "-x", "a" * 129, "naïve"])
+def test_file_names_are_plain_names_only(tmp_path, name):
+    target, table = _mounted(tmp_path)
+    with pytest.raises(A.AreaError) as error:
+        A.write_file(target, name, b"x", mountinfo=table)
+    assert error.value.code == A.E_BAD_NAME
+
+
+def test_links_and_special_files_are_never_followed(tmp_path):
+    target, table = _mounted(tmp_path)
+    outside = tmp_path / "outside"
+    outside.write_bytes(b"private")
+    (target.mountpoint / "link").symlink_to(outside)
+    with pytest.raises(A.AreaError) as error:
+        A.read_file(target, "link", limit=64, mountinfo=table)
+    assert error.value.code == A.E_IO
+    A.write_file(target, "link", b"new", mountinfo=table)  # replaces the link itself
+    assert outside.read_bytes() == b"private"
+    (target.mountpoint / "folder").mkdir()
+    with pytest.raises(A.AreaError) as error:
+        A.read_file(target, "folder", limit=64, mountinfo=table)
+    assert error.value.code == A.E_NOT_REGULAR
+
+
+def test_read_limit(tmp_path):
+    target, table = _mounted(tmp_path)
+    A.write_file(target, "big", b"x" * 100, mountinfo=table)
+    with pytest.raises(A.AreaError) as error:
+        A.read_file(target, "big", limit=99, mountinfo=table)
+    assert error.value.code == A.E_TOO_LARGE
+
+
+def test_io_requires_the_verified_mount(tmp_path):
+    target, _table = _mounted(tmp_path)
+    for table in (
+        lambda: "",
+        lambda: mountinfo_row("/dev/sdb2", str(target.mountpoint)),
+        lambda: mountinfo_row(target.device, str(target.mountpoint), dev="250:250"),
+        lambda: mountinfo_row(target.device, str(target.mountpoint), options="rw"),
+    ):
+        with pytest.raises(A.AreaError) as error:
+            A.write_file(target, "x", b"x", mountinfo=table)
+        assert error.value.code == A.E_NOT_MOUNTED
+    assert os.listdir(target.mountpoint) == []
+
+
+def test_write_keeps_a_free_space_reserve(tmp_path, monkeypatch):
+    target, table = _mounted(tmp_path)
+
+    class Full:
+        f_bavail = 1
+        f_frsize = A.FREE_RESERVE_BYTES
+
+    monkeypatch.setattr(A.os, "fstatvfs", lambda fd: Full)
+    with pytest.raises(A.AreaError) as error:
+        A.write_file(target, "x", b"x", mountinfo=table)
+    assert error.value.code == A.E_NO_SPACE
+    assert os.listdir(target.mountpoint) == []
+
+
+def test_module_never_names_partition_one_or_a_partition_tool():
+    source = Path(A.__file__).read_text(encoding="utf-8")
+    for tool in ("sfdisk", "parted", "fdisk", "wipefs", "dd", "mkfs.vfat", "mkfs.fat", "blkdiscard", "nwipe"):
+        assert f'"{tool}"' not in source
+    assert "LABEL=" not in source and "by-label" not in source
