@@ -10508,3 +10508,40 @@ another very thorough and comprehensive pass of this." Repo
   - Cursor mirror sign-in.
   - beamo-wipe-usb: boot evidence and physical acceptance of the package;
     merging the 0.2.17 ISO repin PR (an explicit human pin change).
+
+### UPDATE 2026-12-03 09:56Z / 11:17Z — PR #159 merged; main CI green (Claude Opus 5.5)
+
+- PR #159 (branch `fix/backlog-close-20261203`, head 4a7d5234) merged pinned
+  as 3112ffbc at 2026-12-03 09:55:23Z.
+  - Every check on the head passed: CI gate, Linux image gate (ci.yml
+    47067669120), Windows launcher tests, CodeQL and its 4 Analyze jobs.
+  - Greptile: 1 review, 5/5, no findings, no inline threads.
+  - Not counted: Devin was skipped (trial expired) and Blacksmith Proof
+    was skipped.
+- Main on 3112ffbc: ci.yml 47080869153 SUCCESS (completed
+  2026-12-03T11:17:13Z; Windows launcher tests, Linux image gate and CI
+  gate all success, first attempt) and CodeQL 47080867169 SUCCESS.
+  BW-CLOSE-20261203 is therefore DONE: every agent-doable item is closed;
+  only Jack's remainders listed in that entry are open.
+- beamo-wipe-usb:
+  - PR #28 merged as 1ea1048 (main validate 47069664619 success).
+  - PR #29 (0.2.17 ISO repin) was staged for Jack's merge (merged
+    2026-12-04, below).
+- Later on main (not this thread): PR #160 (Cloud Build CI config on the
+  free-tier worker) merged as 1fd70022 on 2026-12-03 18:01Z; main ci.yml
+  47168956929 and CodeQL 47168955128 on 1fd70022: success.
+
+### UPDATE 2026-12-04 — 0.2.17 USB repin merged with Jack's approval (Claude Opus 5.5)
+
+- Authority: "Jack approves merging PR 29 and everything else pending"
+  (relayed 2026-12-04).
+- beamo-wipe-usb PR #29 merged pinned to head c6e0052 as c9973b9
+  (~07:12Z). The merge tree equals the tested head; main validate run
+  47287410312 on c9973b9: success. The usb backlog records it in PR #30.
+- Removed from Jack's list above: merging the 0.2.17 ISO repin.
+- No other agent-doable item is pending. "Everything else pending" had no
+  other open PR in either repo; the remaining items need Jack's hardware,
+  sign-ins or content decisions (the Ref 184 §4 / D-item answers are
+  choices between options, which a blanket approval does not pick), so
+  they stay on the list in BW-CLOSE-20261203.
+- This note lands as the records update for both events above.
