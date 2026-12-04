@@ -134,6 +134,28 @@ def _copy_sparse(source: Path, dest, offset: int) -> None:
             position += len(chunk)
 
 
+def _private_copy(source: Path, dest: Path) -> None:
+    """Read the input once into a private file that no other build can replace.
+
+    Every later check, copy and hash uses this copy, so the image and its
+    receipt always describe the same bytes.
+    """
+    fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    with os.fdopen(fd, "rb") as stream, dest.open("xb") as out:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise BuildError("System image is not a regular file of the expected size")
+        zero = bytes(CHUNK)
+        position = 0
+        while chunk := stream.read(CHUNK):
+            if chunk != zero[: len(chunk)]:
+                out.seek(position)
+                out.write(chunk)
+            position += len(chunk)
+        out.truncate(position)
+        out.flush()
+        os.fsync(out.fileno())
+
+
 def build(
     system: Path,
     output: Path,
@@ -152,18 +174,21 @@ def build(
     for path in (output, Path(f"{output}.sha256"), Path(f"{output}.json")):
         if os.path.lexists(path):
             raise BuildError("Output paths must not exist")
-    system_mbr = check_system_image(system, system_image_bytes=system_image_bytes)
-    system_sha = _sha256(system)
-    system_receipt = {}
-    if system_json is not None:
-        system_receipt = json.loads(system_json.read_bytes())
-        if system_receipt.get("sha256") != system_sha or system_receipt.get("schema_version") != 2:
-            raise BuildError("System image receipt does not match the system image")
+    check_system_image(system, system_image_bytes=system_image_bytes)
 
     # Stage on the output file system: a cross-device move would copy every
     # hole of the 14 000 MiB sparse image as real bytes.
     with tempfile.TemporaryDirectory(prefix=".beamo-full-layout.", dir=output.parent) as tmp:
         work = Path(tmp)
+        private = work / "system.img"
+        _private_copy(system, private)
+        system_mbr = check_system_image(private, system_image_bytes=system_image_bytes)
+        system_sha = _sha256(private)
+        system_receipt = {}
+        if system_json is not None:
+            system_receipt = json.loads(system_json.read_bytes())
+            if system_receipt.get("sha256") != system_sha or system_receipt.get("schema_version") != 2:
+                raise BuildError("System image receipt does not match the system image")
         state = work / "state.ext4"
         cache = work / "cache.ext4"
         make_ext4(state, size=state_spec.size, label=state_spec.label, uuid=STATE_UUID, largefile=False)
@@ -174,15 +199,15 @@ def build(
         mbr = bytearray(system_mbr)
         mbr[462:478] = _pack_entry(0x00, L.TYPE_LINUX, state_spec.start, state_spec.size)
         mbr[478:494] = _pack_entry(0x00, L.TYPE_LINUX, cache_spec.start, cache_spec.size)
-        with staged.open("xb") as dest:
-            dest.truncate(layout_end)
-            _copy_sparse(system, dest, 0)
-            _copy_sparse(state, dest, state_spec.start)
-            _copy_sparse(cache, dest, cache_spec.start)
-            dest.seek(0)
-            dest.write(bytes(mbr))
-            dest.flush()
-            os.fsync(dest.fileno())
+        with staged.open("xb") as image:
+            image.truncate(layout_end)
+            _copy_sparse(private, image, 0)
+            _copy_sparse(state, image, state_spec.start)
+            _copy_sparse(cache, image, cache_spec.start)
+            image.seek(0)
+            image.write(bytes(mbr))
+            image.flush()
+            os.fsync(image.fileno())
 
         # Read back every region before anything is published.
         with staged.open("rb") as stream:
@@ -201,7 +226,7 @@ def build(
                 raise BuildError(f"MBR entry {index} readback mismatch")
         if any(final_mbr[494:510]):
             raise BuildError("MBR entry 4 must stay empty")
-        if _sha256(staged, 512, system_image_bytes - 512) != _sha256(system, 512, system_image_bytes - 512):
+        if _sha256(staged, 512, system_image_bytes - 512) != _sha256(private, 512, system_image_bytes - 512):
             raise BuildError("System partition bytes changed")
         if _sha256(staged, state_spec.start, state_spec.size) != state_sha:
             raise BuildError("State area readback mismatch")

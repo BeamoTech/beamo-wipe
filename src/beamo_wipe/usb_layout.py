@@ -13,19 +13,22 @@ There are two images from one build (D185-1):
 
 The reserved areas are found only through the boot disk that discovery
 already identified: they must be partitions 2 and 3 of that disk, with
-the expected MBR type, file system, label, size and PARTUUID. They are
+the expected MBR type, file system, label, start, size and PARTUUID. They are
 never looked up by label anywhere else (an internal disk could carry a
 ``BEAMO_CACHE`` label). If anything does not match, the areas are not
 used; erasing still works exactly as before.
 
-This module only reads lsblk data that discovery already collected. It
-never mounts, writes or changes a partition table.
+This module only reads lsblk data that discovery already collected, plus
+each boot-disk partition's start sector from sysfs when lsblk did not give
+it. It never mounts, writes or changes a partition table.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, Optional, Sequence
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterable, Optional, Sequence
 
 MIB = 1024 * 1024
 SECTOR = 512
@@ -124,6 +127,32 @@ def _partuuid_parts(node: Dict[str, Any]) -> Optional[tuple[str, int]]:
     return signature, int(number)
 
 
+SYS_BLOCK = Path("/sys/class/block")
+_KERNEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+
+
+def sysfs_start(node: Dict[str, Any], *, sys_block: Path = SYS_BLOCK) -> Optional[int]:
+    """A partition's start in bytes: lsblk's ``start`` (sectors) or sysfs ``start``."""
+    if "start" in node:  # lsblk gave the column: it alone counts
+        value = node["start"]
+        if isinstance(value, str) and value.isdigit():
+            return int(value) * SECTOR
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            return value * SECTOR
+        return None
+    name = _text(node, "name")
+    if not _KERNEL_NAME.fullmatch(name):
+        return None
+    try:
+        raw = (sys_block / name / "start").read_text(encoding="ascii").strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    return int(raw) * SECTOR if raw.isdigit() else None
+
+
+StartOf = Callable[[Dict[str, Any]], Optional[int]]
+
+
 def _path(node: Dict[str, Any]) -> str:
     return _text(node, "path") or (f"/dev/{_text(node, 'name')}" if _text(node, "name") else "")
 
@@ -137,20 +166,25 @@ def _find_disk(blockdevices: Iterable[Dict[str, Any]], boot_path: str) -> Option
     return None
 
 
-def _matches(node: Dict[str, Any], spec: PartitionSpec, signature: str) -> bool:
+def _shape_ok(node: Dict[str, Any], spec: PartitionSpec, start_of: StartOf) -> bool:
+    """Where the partition is: type, start and size. A moved partition is not ours."""
+    return _mbr_type(node) == spec.mbr_type and start_of(node) == spec.start and _size(node) == spec.size
+
+
+def _matches(node: Dict[str, Any], spec: PartitionSpec, signature: str, start_of: StartOf) -> bool:
     ids = _partuuid_parts(node)
     return (
         _text(node, "type").lower() == "part"
-        and _mbr_type(node) == spec.mbr_type
+        and _shape_ok(node, spec, start_of)
         and _text(node, "fstype").lower() == spec.fstype
         and _text(node, "label") == spec.label
-        and _size(node) == spec.size
         and ids == (signature, spec.number)
     )
 
 
-def resolve(blockdevices: Sequence[Dict[str, Any]], boot_path: Optional[str]) -> Areas:
-    """Classify the identified boot disk's layout. Reads lsblk data only."""
+def resolve(blockdevices: Sequence[Dict[str, Any]], boot_path: Optional[str], *,
+            start_of: StartOf = sysfs_start) -> Areas:
+    """Classify the identified boot disk's layout. Reads lsblk data and sysfs only."""
     if not boot_path:
         return Areas(LAYOUT_UNKNOWN, reasons=(REASON_NO_BOOT_DISK,))
     disk = _find_disk(blockdevices, boot_path)
@@ -167,11 +201,7 @@ def resolve(blockdevices: Sequence[Dict[str, Any]], boot_path: Optional[str]) ->
     if system is None:
         return Areas(LAYOUT_UNKNOWN, reasons=(REASON_SYSTEM_PARTITION,))
     signature = (_partuuid_parts(system) or ("", 0))[0]
-    if not (
-        _mbr_type(system) == TYPE_FAT32_LBA
-        and _text(system, "fstype").lower() == "vfat"
-        and _size(system) == SYSTEM_BYTES
-    ):
+    if not (_shape_ok(system, SYSTEM, start_of) and _text(system, "fstype").lower() == "vfat"):
         return Areas(LAYOUT_UNKNOWN, reasons=(REASON_SYSTEM_PARTITION,))
     if set(numbered) == {1}:
         return Areas(LAYOUT_SYSTEM_ONLY)
@@ -180,17 +210,14 @@ def resolve(blockdevices: Sequence[Dict[str, Any]], boot_path: Optional[str]) ->
     reasons = []
     state = numbered[2]
     cache = numbered[3]
-    # A damaged area keeps its partition (number, type, size, PARTUUID) but
+    # A damaged area keeps its partition (number, type, start, size) but
     # lost its file system, for example after a format in Windows. D185-4
     # allows re-creating the file system inside that partition only.
     for node, spec, reason in ((state, STATE, REASON_STATE), (cache, CACHE, REASON_CACHE)):
-        if not _matches(node, spec, signature):
+        if not _matches(node, spec, signature, start_of):
             reasons.append(reason)
     if reasons:
-        shape_ok = all(
-            _mbr_type(node) == spec.mbr_type and _size(node) == spec.size
-            for node, spec in ((state, STATE), (cache, CACHE))
-        )
+        shape_ok = all(_shape_ok(node, spec, start_of) for node, spec in ((state, STATE), (cache, CACHE)))
         return Areas(LAYOUT_DAMAGED if shape_ok else LAYOUT_UNKNOWN, reasons=tuple(reasons))
     return Areas(LAYOUT_FULL, state=_path(state), cache=_path(cache))
 

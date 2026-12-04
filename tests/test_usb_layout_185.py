@@ -22,12 +22,15 @@ ROOT = Path(__file__).resolve().parents[1]
 SIG = "a1b2c3d4"
 
 
+STARTS = {spec.number: spec.start for spec in L.FULL_LAYOUT}
+
+
 def part(number: int, *, label: str, fstype: str, mbr_type: str, size: int, sig: str = SIG,
          name: str = "sda") -> dict:
     return {
         "name": f"{name}{number}", "path": f"/dev/{name}{number}", "type": "part",
         "label": label, "fstype": fstype, "parttype": mbr_type, "size": size,
-        "partuuid": f"{sig}-{number:02d}",
+        "partuuid": f"{sig}-{number:02d}", "start": STARTS.get(number, 0) // L.SECTOR,
     }
 
 
@@ -126,6 +129,9 @@ def test_unknown_boot_disk_means_no_areas(boot_path):
         (lambda c: c[2].update(size=L.CACHE_BYTES - L.MIB), L.LAYOUT_UNKNOWN, L.REASON_CACHE),
         (lambda c: c[1].update(parttype="0x07"), L.LAYOUT_UNKNOWN, L.REASON_STATE),
         (lambda c: c[1].update(partuuid="ffffffff-02"), L.LAYOUT_DAMAGED, L.REASON_STATE),
+        # Moved with its contents, size and entry number intact: not ours.
+        (lambda c: c[2].update(start=c[2]["start"] + 2048), L.LAYOUT_UNKNOWN, L.REASON_CACHE),
+        (lambda c: c[1].update(start=None), L.LAYOUT_UNKNOWN, L.REASON_STATE),
     ],
 )
 def test_changed_areas_are_not_usable(mutate, layout, reason):
@@ -145,10 +151,28 @@ def test_changed_areas_are_not_usable(mutate, layout, reason):
         [dict(system_part(), partuuid="not-a-partuuid")],
         [dict(system_part(), parttype="c12a7328-f81f-11d2-ba4b-00a0c93ec93b")],
         [dict(system_part(), size=L.SYSTEM_BYTES + L.MIB)],
+        [dict(system_part(), start=4096), state_part(), cache_part()],
     ],
 )
 def test_unexpected_partition_sets_are_unknown(children):
     assert L.resolve([boot_disk(children)], "/dev/sda").layout == L.LAYOUT_UNKNOWN
+
+
+def test_starts_come_from_lsblk_or_read_only_sysfs(tmp_path):
+    (tmp_path / "sda3").mkdir()
+    (tmp_path / "sda3" / "start").write_text(f"{L.CACHE_START // L.SECTOR}\n", encoding="ascii")
+    (tmp_path / "sda2").mkdir()
+    (tmp_path / "sda2" / "start").write_text("junk\n", encoding="ascii")
+    assert L.sysfs_start({"start": "4096"}, sys_block=tmp_path) == 4096 * L.SECTOR
+    assert L.sysfs_start({"name": "sda3"}, sys_block=tmp_path) == L.CACHE_START
+    for node in ({"name": "sda2"}, {"name": "sda9"}, {"name": "../sda3"}, {"name": ""}, {"start": True}):
+        assert L.sysfs_start(node, sys_block=tmp_path) is None, node
+    children = full_layout()
+    del children[2]["start"]
+    starts = {"sda3": L.CACHE_START + L.MIB}
+    moved = L.resolve([boot_disk(children)], "/dev/sda",
+                      start_of=lambda n: L.sysfs_start(n) if "start" in n else starts[n["name"]])
+    assert moved.layout == L.LAYOUT_UNKNOWN and L.REASON_CACHE in moved.reasons
 
 
 def test_resolver_never_mutates_discovery_data():
@@ -274,6 +298,27 @@ def test_builder_keeps_partition_one_and_adds_two_ext4_areas(tmp_path):
     assert receipt["system_image_sha256"] == hashlib.sha256(original).hexdigest()
     assert (tmp_path / "full.img.sha256").read_text() == f"{receipt['sha256']}  full.img\n"
     assert json.loads((tmp_path / "full.img.json").read_text()) == receipt
+
+
+@needs_e2fs
+def test_a_system_image_replaced_during_the_build_never_reaches_the_output(tmp_path, monkeypatch):
+    system = fake_system_image(tmp_path / "system.img")
+    original = system.read_bytes()
+    real = B.make_ext4
+
+    def swap_then_make(path, **kw):
+        replacement = bytearray(original)
+        replacement[L.MIB:L.MIB + 7] = b"REPLACE"
+        system.write_bytes(bytes(replacement))
+        real(path, **kw)
+
+    monkeypatch.setattr(B, "make_ext4", swap_then_make)
+    out = tmp_path / "full.img"
+    receipt = B.build(system, out, layout=SMALL, layout_end=SMALL_END, system_image_bytes=SMALL_SYSTEM_IMAGE)
+    data = out.read_bytes()
+    assert data[512:SMALL_SYSTEM_IMAGE] == original[512:]
+    assert receipt["system_image_sha256"] == hashlib.sha256(original).hexdigest()
+    assert receipt["sha256"] == hashlib.sha256(data).hexdigest()
 
 
 @needs_e2fs
