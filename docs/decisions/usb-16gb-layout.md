@@ -1,5 +1,10 @@
 # Design record: 16 GB Beamo USB layout for system, OS cache and journey state (Notion Ref 185)
 
+> **Update 2026-12-04: DECIDED.** Every owner decision in this record was made on
+> 2026-12-04 under the owner's delegation; see
+> [refs-184-198-decisions.md](refs-184-198-decisions.md). Where that record differs
+> from a recommendation below, that record wins. Build status is tracked there.
+
 > **Status: PROPOSAL — design only, nothing adopted or built.** Prepared
 > 2026-11-19 by Claude (Opus 5.5) from the Notion Ref 185 title and the
 > repository at main `62cdd345`. The full Notion row text was not available;

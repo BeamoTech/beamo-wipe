@@ -1,5 +1,10 @@
 # Decision record: three-mode architecture and amended safety model (Notion Ref 184)
 
+> **Update 2026-12-04: DECIDED.** Every owner decision in this record was made on
+> 2026-12-04 under the owner's delegation; see
+> [refs-184-198-decisions.md](refs-184-198-decisions.md). Where that record differs
+> from a recommendation below, that record wins. Build status is tracked there.
+
 > **Status: PROPOSAL — owner decisions required (Jack).** Prepared 2026-11-19 by
 > Claude (Opus 5.5) from the Notion Ref 184 record and the current repository.
 > Jack's 2026-11-19 directive approves *preparing* this record. It does **not**

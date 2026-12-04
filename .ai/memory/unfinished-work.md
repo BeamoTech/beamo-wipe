@@ -10545,3 +10545,39 @@ another very thorough and comprehensive pass of this." Repo
   choices between options, which a blanket approval does not pick), so
   they stay on the list in BW-CLOSE-20261203.
 - This note lands as the records update for both events above.
+
+## BW-DECIDE-BUILD-20261204 — Owner delegated every remaining decision; Ref 184 §4/§6 and Refs 185-198 decided; three-mode build started (DECIDED; BUILD IN PROGRESS, PHASE BY PHASE)
+
+- Date/author: 2026-12-04 / Claude (Opus 5.5), Windows host `abs` with its
+  WSL Ubuntu. Branch `decisions/refs-184-198-20261204` from main e0410689,
+  worktree `C:\Users\ilove\dev\BeamoTech\beamo-wipe-decisions-20261204`;
+  WSL clone `~/bw-close-20261203` (same branch, patch-applied for tests).
+- Authority (owner, 2026-12-04): "When it comes to anything that is just a
+  decision to be made, go ahead and make all of those decisions yourself now
+  and then go ahead and start work on all of them and then finish them all."
+- DONE in this branch: `docs/decisions/refs-184-198-decisions.md` decides
+  Ref 184 §4 (L3, L4, L6, L7, N1-N5; L18 note confirmed stale),
+  D1-D4, D7, D8, D11 and every D-item of Refs 185-198, including the
+  Ref 196/197 split. `AGENTS.md` "Safety boundaries" carries the new laws;
+  each Ref 184-198 record and `refs-199-208-decisions.md` point to it.
+- Main calls:
+  - The catalog is embedded in each signed release, so there is no new key.
+  - Windows 11 comes from an owner-supplied, hash-checked ISO.
+  - Ubuntu 24.04 LTS and Debian 13 are installed by their own installers.
+  - Two images come from one build: today's system image plus a full-layout
+    image.
+  - There is no issuer pinning and no Wi-Fi carry-over.
+  - Backups go to FAT32 or exFAT only.
+- Local checks: the 53 doc-scanning test files passed in WSL (Python 3.14),
+  except `test_live_session_power.py::test_inhibit_is_live_only_and_releases`.
+  That test also fails on clean main e0410689 in this WSL (a FakeProc without
+  `__exit__` under Python 3.14 subprocess), so it is unrelated. Hosted CI
+  passes it.
+- Build plan and order: the "Build order and acceptance" table in the
+  decisions record. Next: Phase 1, Ref 189 Computer check.
+- Still not agent-doable (hardware, a person):
+  - Ref 116 and Ref 208 physical rows;
+  - supplier stick sizes (D185-2);
+  - real Wi-Fi and phones;
+  - Windows Setup and first boots on real PCs;
+  - Windows/macOS insertion behaviour of the full-layout stick.

@@ -266,6 +266,14 @@ amendments or the Refs 185-198 D-items. They change safety law (L3, L6,
 N1-N5) and were not delegated. None of the blocked rows has a part that
 stands alone and is not already in force.
 
+**Update 2026-12-04.** Every prerequisite marked "(Jack)" above that is a
+decision is now decided: Ref 184 §4 (L3, L6, N1-N5), D1, D186-1..6,
+D188-1..6 and D193-1..5. See [refs-184-198-decisions.md](refs-184-198-decisions.md).
+D188-2 embeds the catalog in each signed release, so Ref 204 staged media
+is checked against the hashes in that catalog. The rows above are now
+waiting only on their build phase, not on a decision. Ref 208 still needs
+a person and real hardware.
+
 ## What changed in the repository
 
 - `src/beamo_wipe/ui/accessible_wizard.py` and
