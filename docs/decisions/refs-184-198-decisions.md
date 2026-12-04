@@ -40,7 +40,7 @@ laws.
 
 | Law | Decision | Clarification |
 |---|---|---|
-| L3 (amended) | **Approved** | The reserved areas exist only on the full-layout image (D185-1). On a system-only stick, the boot USB is never written, as today. |
+| L3 (amended) | **Approved, with one narrow exception** | The reserved areas exist only on the full-layout image (D185-1). On a system-only stick, the boot USB is never written, as today. The exception is D185-4: when partition 2 or 3 fails its check, and only after a clear prompt, the ext4 file system inside that one partition may be re-created. The partition table, partition 1 and the other area are never touched. |
 | L4 (extended) | **Approved** | While boot identity is uncertain there are no erase targets, no install target and no backup destination. |
 | L6 (amended) | **Approved** | One review screen and one authorization cover an exact set of disks. Any change to the set cancels the authorization (D191-4). |
 | L7 (extended) | **Approved** | Rediscovery also runs before every installer write. |

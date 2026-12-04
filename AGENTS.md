@@ -126,6 +126,8 @@ as each mode is built. Until a mode exists, the rules above are the whole law fo
 - L3: never erase, partition, format or install onto the boot USB, and never offer it as a target. Beamo Wipe may
   write files only inside its own reserved state and OS-cache file systems (partitions 2 and 3 of the identified
   boot disk on a full-layout stick, Ref 185). It never changes the USB's partition table or partition 1 at runtime.
+  One narrow exception (D185-4): when partition 2 or 3 fails its check, and only after a clear prompt, Beamo Wipe
+  may re-create the ext4 file system inside that one partition. Nothing else on the stick is ever formatted.
 - L4: while boot identity is uncertain there is no erase target, no install target and no backup destination.
 - L6: one review screen lists every disk to be erased (model, size, last four of the serial). The owner box, the
   exact token, the five-second countdown and **Erase now** cover that exact set; any change to it cancels the
