@@ -43,6 +43,7 @@ def test_qemu_evidence_copy_does_not_follow_existing_link(tmp_path: Path) -> Non
     (scripts / "ci-hosted.sh").write_bytes((ROOT / "scripts/ci-hosted.sh").read_bytes())
     (scripts / "build-usb-image.sh").write_text("#!/bin/sh\nexit 0\n")
     (scripts / "build-usb-image.sh").chmod(0o755)
+    (scripts / "build_full_layout_image.py").write_text("raise SystemExit(0)\n")  # Ref 185 full-layout step
     source = tmp_path / "generated-evidence"
     source.mkdir()
     (source / "run.txt").write_text("new evidence\n")
@@ -135,6 +136,7 @@ def test_hosted_qemu_receipt_cannot_be_swapped_by_external_reader(
     (scripts / "ci-hosted.sh").write_bytes((ROOT / "scripts/ci-hosted.sh").read_bytes())
     (scripts / "build-usb-image.sh").write_text("#!/bin/sh\nexit 0\n")
     (scripts / "build-usb-image.sh").chmod(0o755)
+    (scripts / "build_full_layout_image.py").write_text("raise SystemExit(0)\n")  # Ref 185 full-layout step
     trusted = tmp_path / "trusted-evidence"
     trusted.mkdir()
     (trusted / "run.txt").write_text("trusted\n")

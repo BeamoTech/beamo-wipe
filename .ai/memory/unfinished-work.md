@@ -10581,3 +10581,36 @@ another very thorough and comprehensive pass of this." Repo
   - real Wi-Fi and phones;
   - Windows Setup and first boots on real PCs;
   - Windows/macOS insertion behaviour of the full-layout stick.
+- Progress 2026-12-04 (Claude, Opus 5.5):
+  - Decisions: PR #162 (head 687a8cbf). The Greptile L3/D185-4 finding was
+    fixed and its thread resolved. Waiting on the Linux image gate, then merge.
+  - Ref 189: PR #163, branch `feat/ref189-computer-check-20261204`, head
+    0aa17913. Both Greptile findings were fixed and answered on the PR:
+    missing power readings are now unavailable, and the network reading is
+    correct under the kiosk's PrivateNetwork. Waiting on CI and a Greptile
+    re-review, then merge after #162.
+  - Ref 185 part 1: branch `feat/ref185-usb-layout-20261204`, stacked on
+    Ref 189.
+    - Built: `src/beamo_wipe/usb_layout.py` (read-only resolver),
+      `scripts/build_full_layout_image.py`, the kiosk layout marker, the
+      `ci-hosted.sh` build step, and the `bios-full-usb`/`uefi-full-usb`
+      QEMU probes with publisher evidence names.
+    - Tests: `tests/test_usb_layout_185.py`.
+    - Local: ruff, the S subsets, mypy, shellcheck and the focused tests
+      pass in WSL. The full suite result is recorded on the PR.
+    - The hosted QEMU proof of the full-layout boots is still pending: the
+      PR's Linux image gate.
+  - Open BW-185-P2: the state/cache mount module and the D185-4 file-system
+    re-create (a `safety:` PR).
+    - Mounts: by boot-disk partition only, `nosuid,nodev,noexec`, under
+      `/run/beamo`.
+    - Tests: regular-file fixtures.
+    - Needed before Ref 188 cache writes and the Ref 193 journal.
+  - Open BW-185-PUB: publish the full-layout image (compressed, with a block
+    map) through `release.yml`, `prepare_release_assets.py`,
+    `publish_release_gcs.py` and `verify-usb-download.py`.
+    - This changes release automation, so it lands with the next authorized
+      release.
+    - `docs/manufacturing.md` keeps the system image as the only golden image
+      until then.
+  - Next in order: Ref 185 P2, then Refs 186/187, 188/204, 206 (Phase 2).

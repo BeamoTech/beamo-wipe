@@ -24,6 +24,7 @@ def test_qemu_gate_rejects_unrelated_preexisting_evidence(
         f"#!/bin/sh\ntouch '{invoked}'\n", encoding="utf-8"
     )
     (scripts / "build-usb-image.sh").chmod(0o755)
+    (scripts / "build_full_layout_image.py").write_text("raise SystemExit(0)\n")  # Ref 185 full-layout step
     source = tmp_path / "generated-evidence"
     source.mkdir()
     (source / "run.txt").write_text("new evidence\n", encoding="utf-8")
