@@ -1,0 +1,67 @@
+{
+  "built_utc": "2026-12-04T18:29:32Z",
+  "entries": [
+    {
+      "arch": "amd64",
+      "bytes": 6655619072,
+      "family": "ubuntu",
+      "file_name": "ubuntu-24.04.4-desktop-amd64.iso",
+      "id": "ubuntu-24.04-desktop",
+      "installer": "ubuntu-autoinstall",
+      "kind": "download",
+      "licence": "Free software (mostly GPL); some firmware and drivers are proprietary",
+      "name": "Ubuntu 24.04 LTS Desktop",
+      "redirect_host_suffixes": [],
+      "secure_boot": "signed",
+      "sha256": "3a4c9877b483ab46d7c3fbe165a0db275e1ae3cfe56a5657e5a47c2f99a99d1e",
+      "sources": [
+        "https://releases.ubuntu.com/24.04.4/ubuntu-24.04.4-desktop-amd64.iso",
+        "https://old-releases.ubuntu.com/releases/24.04.4/ubuntu-24.04.4-desktop-amd64.iso"
+      ],
+      "support_until": "2029-05-31",
+      "vendor_checksums": "https://releases.ubuntu.com/24.04/SHA256SUMS",
+      "vendor_key_fingerprint": "843938DF228D22F7B3742BC0D94AA3F0EFE21092",
+      "version": "24.04.4"
+    },
+    {
+      "arch": "amd64",
+      "bytes": 3964551168,
+      "family": "debian",
+      "file_name": "debian-13.8.0-amd64-DVD-1.iso",
+      "id": "debian-13-desktop",
+      "installer": "debian-preseed",
+      "kind": "download",
+      "licence": "Free software (DFSG); non-free firmware only where the PC needs it",
+      "name": "Debian 13 Desktop",
+      "redirect_host_suffixes": [
+        "ftp.acc.umu.se"
+      ],
+      "secure_boot": "signed",
+      "sha256": "971a58f2dc7468bbefda667074d18703f7437e92ac375e5f2047d2fbed1c41a0",
+      "sha512": "1f0d11daf546bf7e081fb2064aba1d8e3a6208a4ee71dcc4818c298beca23b63f852c4e48fb558702c6471521c3d72e0a84b83b6cf44eeda4e27498192cd9e43",
+      "sources": [
+        "https://cdimage.debian.org/debian-cd/13.8.0/amd64/iso-dvd/debian-13.8.0-amd64-DVD-1.iso",
+        "https://cdimage.debian.org/cdimage/archive/13.8.0/amd64/iso-dvd/debian-13.8.0-amd64-DVD-1.iso"
+      ],
+      "support_until": "2030-06-30",
+      "vendor_checksums": "https://cdimage.debian.org/debian-cd/current/amd64/iso-dvd/SHA256SUMS",
+      "vendor_key_fingerprint": "DF9B9C49EAA9298432589D76DA87E80D6294BE9B",
+      "version": "13.8.0"
+    },
+    {
+      "accepted_sha256": [],
+      "arch": "amd64",
+      "family": "windows",
+      "id": "windows-11",
+      "installer": "windows-setup",
+      "kind": "owner_supplied",
+      "licence": "Proprietary; needs a valid Windows licence",
+      "name": "Windows 11 Home or Pro",
+      "secure_boot": "signed",
+      "support_until": "2027-10-12",
+      "version": "11"
+    }
+  ],
+  "revoked_sha256": [],
+  "schema": "beamo-os-catalog/1"
+}

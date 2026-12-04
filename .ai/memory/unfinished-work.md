@@ -10638,3 +10638,22 @@ another very thorough and comprehensive pass of this." Repo
       ISO build.
     - Part B is not started: the Connect screen, network start and stop
       from an install journey, and an HTTPS clock check.
+  - Ref 188 part 1: built on branch `feat/ref188-os-catalog-20261204`,
+    stacked on the network base.
+    - Code: `os_catalog.py`, `os_catalog.json` and
+      `scripts/build_os_catalog.py`. The catalog was built 2026-12-04 in
+      WSL from signed SHA256SUMS/SHA512SUMS, verified with `gpgv` against
+      the pinned Ubuntu and Debian CD key fingerprints.
+    - Tests: `tests/test_os_catalog_188.py` passes.
+    - BW-188-WIN (open, needs a person): pin the official Windows 11
+      Home/Pro ISO SHA-256 values from Microsoft's download page into
+      `windows-11.accepted_sha256`, and set `support_until` to that
+      feature version's end of servicing. Until then Windows is not
+      offered.
+    - Re-run the builder before each release so the catalog picks up new
+      point releases.
+  - Local full suite (6 shards, Python 3.14 WSL) on the network-base head:
+    the first finished shard failed only
+    `test_laptop_power.py::test_inhibitor_failure_and_unexpected_exit_never_claim_active`.
+    That test also fails on clean main (a FakeProc without `__exit__` under
+    Python 3.14), so the failure is pre-existing.
