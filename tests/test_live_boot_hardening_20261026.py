@@ -132,6 +132,8 @@ def _kiosk_markers(cmdline: str, tmp_path: Path) -> list[str]:
         block.replace("/proc/cmdline", str(fake_cmdline))
         .replace("[ -c /dev/ttyS0 ]", f"[ -f {serial} ]")
         .replace(">/dev/ttyS0", f">>{serial}")
+        # The Computer check reads this host; its marker has its own tests.
+        .replace("timeout 5 python3 -I -c", "false")
     )
     script = "set -eu\nsay() { :; }\n" + block
     result = subprocess.run(["sh", "-c", script], capture_output=True, text=True, timeout=10)
