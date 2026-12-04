@@ -1206,6 +1206,32 @@ marker_count() {
   ' "$serial"
 }
 
+# Ref 189: the shipped app's read-only Computer check must read this guest's
+# firmware facts. Every guest has 1 GiB of memory and no TPM, so Windows 11
+# is blocked. Plain OVMF may or may not expose an unenrolled SecureBoot
+# variable, so only the Secure Boot guest pins that field.
+require_computer_check_marker() {
+  local label="$1" pattern serial
+  case "$label" in
+    secureboot-usb) pattern='^BEAMO_WIPE_CHECK_FW_UEFI_SB_ON_TPM_NONE_MEM_LOW_W11_NO$' ;;
+    bios*) pattern='^BEAMO_WIPE_CHECK_FW_BIOS_SB_NA_TPM_NONE_MEM_LOW_W11_NO$' ;;
+    uefi*) pattern='^BEAMO_WIPE_CHECK_FW_UEFI_SB_(OFF|SETUP|NA)_TPM_NONE_MEM_LOW_W11_NO$' ;;
+    *) echo "QEMU $label has no Computer check expectation" >&2; return 1 ;;
+  esac
+  serial="$EVIDENCE_DIR/${label}-serial.txt"
+  for _attempt in $(seq 1 20); do
+    if tr -d '\r' <"$serial" 2>/dev/null | grep -Eq "$pattern"; then
+      printf 'QEMU %s reported the expected Computer check\n' "$label" >&2
+      return 0
+    fi
+    sleep 1
+  done
+  report_marker_summary "$label"
+  echo "QEMU $label never reported the expected Computer check marker" >&2
+  tr -d '\r' <"$serial" 2>/dev/null | grep -E '^BEAMO_WIPE_CHECK_' >&2 || true
+  return 1
+}
+
 report_marker_summary() {
   local label="$1" marker count
   for marker in \
@@ -1950,6 +1976,7 @@ boot_probe() {
   if [[ "$label" == secureboot-usb ]]; then
     wait_for_marker "$label" 'BEAMO_WIPE_SECURE_BOOT=1' 20
   fi
+  require_computer_check_marker "$label"
   if [[ "$exercise_export" == yes ]]; then
     drive_report_export "$label" "$qmp_socket" "$method_key" "$confirmation_token" "$done_limit" "$report_img"
   elif [[ "$exercise_export" == screen-awake ]]; then

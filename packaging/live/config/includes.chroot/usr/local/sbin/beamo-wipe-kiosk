@@ -48,6 +48,11 @@ if [ -c /dev/ttyS0 ]; then
       0|1) printf 'BEAMO_WIPE_SECURE_BOOT=%s\n' "$sb_value" >/dev/ttyS0 2>/dev/null || true ;;
     esac
   fi
+  # Ref 189: the read-only Computer check's fixed-vocabulary marker.
+  check_marker="$(timeout 5 python3 -I -c 'from beamo_wipe.computer_check import main; raise SystemExit(main())' 2>/dev/null || true)"
+  case "$check_marker" in
+    BEAMO_WIPE_CHECK_*) printf '%s\n' "$check_marker" >/dev/ttyS0 2>/dev/null || true ;;
+  esac
   if [ "$UI_MODE" = accessible ]; then
     printf '%s\n' BEAMO_WIPE_UI_MODE=accessible >/dev/ttyS0 2>/dev/null || true
   fi
