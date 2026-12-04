@@ -1,0 +1,24 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Notion Ref 187, D187-1: there is no NTP. A dead CMOS battery can leave the
+# clock years in the past, which breaks HTTPS. This release was built after
+# the newest of these files in the signed image was written, so that time is
+# a lower bound that needs no network. The clock is only ever moved forward
+# to it; the firmware clock (RTC) is not written.
+set -u
+floor=0
+for file in /usr/lib/beamo-wipe/nwipe /var/lib/dpkg/status; do
+  stamp="$(stat -c %Y -- "$file" 2>/dev/null)" || continue
+  case "$stamp" in ''|*[!0-9]*) continue ;; esac
+  [ "$stamp" -gt "$floor" ] && floor="$stamp"
+done
+now="$(date -u +%s)"
+# Use only a plausible release time: 2025-01-01 to 2100-01-01 (UTC).
+if [ "$floor" -ge 1735689600 ] && [ "$floor" -lt 4102444800 ] && [ "$now" -lt "$floor" ]; then
+  if date -u -s "@$floor" >/dev/null 2>&1; then
+    if [ -c /dev/ttyS0 ]; then
+      printf '%s\n' BEAMO_WIPE_CLOCK_FLOORED >/dev/ttyS0 2>/dev/null || true
+    fi
+  fi
+fi
+exit 0

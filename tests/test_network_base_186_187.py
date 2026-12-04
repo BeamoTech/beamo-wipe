@@ -1,0 +1,276 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Notion Refs 186 and 187: the live system's network base.
+
+- Nothing network-facing starts at boot (D186-5).
+- A firewall loads at every boot: no inbound, outbound only for the
+  downloader account over HTTPS, plus its DHCP and DNS (D187-4/5).
+- No NTP; the clock is floored at the image's build time (D187-1).
+- Random hardware addresses (D187-3); IPv4 and IPv6 (D186-6).
+
+Configuration files and shell are checked here. Nothing is started.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+LIVE = ROOT / "packaging/live/config"
+CHROOT = LIVE / "includes.chroot"
+PACKAGES = LIVE / "package-lists/beamo.list.chroot"
+HOOK = LIVE / "hooks/normal/0500-build-nwipe.hook.chroot"
+FIREWALL = CHROOT / "usr/lib/beamo-wipe/net/firewall.nft"
+CLOCK = CHROOT / "usr/local/sbin/beamo-wipe-clock-floor"
+KIOSK = CHROOT / "usr/local/sbin/beamo-wipe-kiosk"
+QEMU = ROOT / "scripts/qemu-verify.sh"
+NETWORK_UNITS = ("iwd", "systemd-networkd", "systemd-resolved")
+
+
+def packages() -> set[str]:
+    return {
+        line.strip() for line in PACKAGES.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    }
+
+
+def test_packages_for_wifi_tethering_and_the_firewall():
+    names = packages()
+    assert {"iwd", "systemd-resolved", "nftables", "usbmuxd"} <= names
+    assert {"firmware-iwlwifi", "firmware-realtek", "firmware-mediatek",
+            "firmware-atheros", "firmware-brcm80211"} <= names
+    # D186-1 chose iwd: no NetworkManager or wpa_supplicant; no NTP; no remote shell.
+    for absent in ("network-manager", "wpasupplicant", "systemd-timesyncd", "ntp", "chrony",
+                   "openssh-server", "bluez"):
+        assert absent not in names
+
+
+def test_hook_never_enables_a_network_service_at_boot():
+    hook = HOOK.read_text(encoding="utf-8")
+    mask = hook.split("systemctl mask NetworkManager.service", 1)[1].split("|| true", 1)[0]
+    assert "systemd-networkd" not in mask  # must be startable by an install journey
+    assert "systemd-timesyncd.service" in mask  # D187-1: no NTP
+    for unit in ("NetworkManager.service", "wpa_supplicant.service",
+                 "systemd-timesyncd.service", "nftables.service"):
+        masked = "NetworkManager.service" + hook.split("for unit in NetworkManager.service", 1)[1]
+        assert unit in masked.split("done", 1)[0]
+    removals = hook.split("for link in \\", 1)[1].split("done", 1)[0]
+    for link in (
+        "multi-user.target.wants/iwd.service", "dbus-net.connman.iwd.service",
+        "multi-user.target.wants/systemd-networkd.service",
+        "sockets.target.wants/systemd-networkd.socket",
+        "network-online.target.wants/systemd-networkd-wait-online.service",
+        "sysinit.target.wants/systemd-resolved.service",
+        "multi-user.target.wants/systemd-resolved.service",
+        "dbus-org.freedesktop.resolve1.service", "dbus-org.freedesktop.network1.service",
+    ):
+        assert f"/etc/systemd/system/{link}" in removals
+    assert 'echo "ERROR: a network service is still enabled at boot"' in hook
+    assert "--shell /usr/sbin/nologin beamo-dl" in hook
+    assert "for account in beamo-dl systemd-network systemd-resolve" in hook
+    wants = hook.split("for unit in beamo-wipe-firewall.service", 1)[1].split("done", 1)[0]
+    assert "beamo-wipe-clock-floor.service" in "for unit in beamo-wipe-firewall.service" + wants
+    assert "sysinit.target.wants" in wants
+
+
+def test_every_network_service_requires_the_firewall():
+    for unit in NETWORK_UNITS:
+        dropin = (CHROOT / f"etc/systemd/system/{unit}.service.d/beamo-firewall.conf").read_text(
+            encoding="utf-8")
+        assert "Requires=beamo-wipe-firewall.service" in dropin
+        assert "After=beamo-wipe-firewall.service" in dropin
+
+
+def test_firewall_unit_runs_before_any_network():
+    unit = (CHROOT / "etc/systemd/system/beamo-wipe-firewall.service").read_text(encoding="utf-8")
+    assert "DefaultDependencies=no" in unit
+    assert "Before=network-pre.target" in unit
+    assert "ExecStart=/usr/sbin/nft -f /usr/lib/beamo-wipe/net/firewall.nft" in unit
+    assert "RemainAfterExit=yes" in unit
+
+
+def _rules() -> list[str]:
+    return [line.strip() for line in FIREWALL.read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.strip().startswith("#")]
+
+
+def _chain(name: str) -> list[str]:
+    lines = _rules()
+    start = lines.index(f"chain {name} {{")
+    end = lines.index("}", start)
+    return lines[start + 1:end]
+
+
+def test_firewall_drops_by_default_in_every_direction():
+    text = FIREWALL.read_text(encoding="utf-8")
+    assert "flush ruleset" in text and "table inet beamo_wipe" in text
+    for chain in ("input", "forward", "output"):
+        assert any("policy drop;" in line for line in _chain(chain)), chain
+    assert _chain("forward") == ["type filter hook forward priority filter; policy drop;"]
+
+
+def test_firewall_output_allows_only_the_downloader_and_its_dhcp_and_dns():
+    accepts = [line for line in _chain("output") if line.endswith("accept")]
+    assert accepts == [
+        'oif "lo" accept',
+        "ct state established,related accept",
+        "icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit, mld2-listener-report } accept",
+        'meta skuid "systemd-network" udp dport { 67, 547 } accept',
+        'meta skuid "systemd-resolve" udp dport 53 accept',
+        'meta skuid "systemd-resolve" tcp dport 53 accept',
+        'meta skuid "beamo-dl" tcp dport 443 accept',
+    ]
+
+
+def test_firewall_input_allows_no_new_connection():
+    for line in _chain("input"):
+        if line.endswith("accept"):
+            assert re.search(r'iif "lo"|ct state established|sport 67 udp dport 68|sport 547 udp dport 546|icmpv6 type', line), line
+            assert "tcp" not in line
+
+
+@pytest.mark.skipif(shutil.which("nft") is None or shutil.which("unshare") is None,
+                    reason="needs nft and unshare")
+def test_firewall_syntax_in_a_private_namespace(tmp_path):
+    # Account names resolve on the live system; use numeric ids here.
+    text = FIREWALL.read_text(encoding="utf-8")
+    for index, name in enumerate(("systemd-network", "systemd-resolve", "beamo-dl")):
+        text = text.replace(f'"{name}"', str(64000 + index))
+    rules = tmp_path / "firewall.nft"
+    rules.write_text(text, encoding="utf-8")
+    probe = subprocess.run(["unshare", "-rn", "true"], capture_output=True, check=False)  # noqa: S603, S607
+    if probe.returncode != 0:
+        pytest.skip("user namespaces are not available")
+    result = subprocess.run(["unshare", "-rn", "nft", "-c", "-f", str(rules)],  # noqa: S603, S607
+                            capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+
+
+def test_wifi_uses_a_random_address_per_network_and_no_background_scan():
+    conf = (CHROOT / "etc/iwd/main.conf").read_text(encoding="utf-8")
+    assert "AddressRandomization=network" in conf
+    assert "EnableNetworkConfiguration=false" in conf
+    assert "DisablePeriodicScan=true" in conf
+
+
+@pytest.mark.parametrize("name", ["80-beamo-wifi.network", "81-beamo-wired.network"])
+def test_links_get_ipv4_and_ipv6_without_identifying_the_computer(name):
+    conf = (CHROOT / "etc/systemd/network" / name).read_text(encoding="utf-8")
+    for line in ("DHCP=yes", "IPv6AcceptRA=yes", "Anonymize=yes", "SendHostname=no",
+                 "LLMNR=no", "MulticastDNS=no"):
+        assert line in conf
+
+
+def test_wired_and_tethered_links_use_a_random_address():
+    link = (CHROOT / "etc/systemd/network/80-beamo-wired.link").read_text(encoding="utf-8")
+    assert "MACAddressPolicy=random" in link and "Type=ether" in link
+
+
+def test_dns_has_no_fallback_servers():
+    conf = (CHROOT / "etc/systemd/resolved.conf.d/beamo.conf").read_text(encoding="utf-8")
+    assert re.search(r"^FallbackDNS=$", conf, re.M)
+    assert "LLMNR=no" in conf and "MulticastDNS=no" in conf
+
+
+# --- clock floor (D187-1) -----------------------------------------------------------
+
+
+def _clock(tmp_path: Path, *, stamps: dict[str, str], now: int) -> list[str]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "date.log"
+    (bin_dir / "stat").write_text(
+        "#!/bin/sh\n"
+        'for last; do :; done\n'
+        'case "$last" in\n'
+        + "".join(f'  {path}) echo {value} ;;\n' for path, value in stamps.items())
+        + "  *) exit 1 ;;\nesac\n",
+        encoding="ascii",
+    )
+    (bin_dir / "date").write_text(
+        "#!/bin/sh\n"
+        f'if [ "$2" = "+%s" ]; then echo {now}; exit 0; fi\n'
+        f'echo "$*" >> {log}\n',
+        encoding="ascii",
+    )
+    for tool in ("stat", "date"):
+        os.chmod(bin_dir / tool, 0o700)
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin"}
+    result = subprocess.run(["sh", str(CLOCK)], env=env, capture_output=True, text=True, check=False)  # noqa: S603, S607
+    assert result.returncode == 0, result.stderr
+    return log.read_text(encoding="ascii").splitlines() if log.exists() else []
+
+
+@pytest.mark.skipif(not Path("/bin/sh").exists(), reason="needs sh")
+def test_clock_moves_forward_to_the_newest_build_file(tmp_path):
+    calls = _clock(tmp_path, stamps={"/usr/lib/beamo-wipe/nwipe": "1790000000",
+                                     "/var/lib/dpkg/status": "1790000500"}, now=946684800)
+    assert calls == ["-u -s @1790000500"]
+
+
+@pytest.mark.skipif(not Path("/bin/sh").exists(), reason="needs sh")
+@pytest.mark.parametrize(
+    ("stamps", "now"),
+    [
+        ({"/usr/lib/beamo-wipe/nwipe": "1790000000"}, 1800000000),  # clock already later
+        ({"/usr/lib/beamo-wipe/nwipe": "1000000000"}, 946684800),  # implausible: before 2025
+        ({"/usr/lib/beamo-wipe/nwipe": "5000000000"}, 946684800),  # implausible: after 2100
+        ({"/usr/lib/beamo-wipe/nwipe": "17900x0000"}, 946684800),  # not a number
+        ({}, 946684800),  # nothing readable
+    ],
+)
+def test_clock_is_never_moved_back_or_to_an_implausible_time(tmp_path, stamps, now):
+    assert _clock(tmp_path, stamps=stamps, now=now) == []
+
+
+def test_clock_floor_never_writes_the_firmware_clock():
+    text = CLOCK.read_text(encoding="utf-8")
+    assert "hwclock" not in text and "rtc" not in text.lower().replace("(rtc)", "")
+    unit = (CHROOT / "etc/systemd/system/beamo-wipe-clock-floor.service").read_text(encoding="utf-8")
+    assert "Before=sysinit.target time-set.target" in unit
+    assert "ExecStart=/usr/local/sbin/beamo-wipe-clock-floor" in unit
+
+
+# --- boot proof --------------------------------------------------------------------
+
+
+def test_kiosk_reports_the_firewall_and_network_state():
+    text = KIOSK.read_text(encoding="utf-8")
+    assert "systemctl is-active --quiet beamo-wipe-firewall.service" in text
+    assert "systemctl is-active --quiet iwd.service systemd-networkd.service systemd-resolved.service" in text
+    for marker in ("BEAMO_WIPE_FIREWALL_ACTIVE", "BEAMO_WIPE_NETWORK_RUNNING", "BEAMO_WIPE_NETWORK_OFF"):
+        assert marker in text
+
+
+def _require(tmp_path: Path, lines: list[str]) -> subprocess.CompletedProcess[str]:
+    source = QEMU.read_text(encoding="utf-8")
+    name = "require_network_off_marker"
+    function = name + "() {" + source.split(name + "() {", 1)[1].split("\n}", 1)[0] + "\n}\n"
+    (tmp_path / "bios-usb-serial.txt").write_bytes(("\r\n".join(lines) + "\r\n").encode("ascii"))
+    script = 'EVIDENCE_DIR="$1"\nsleep() { :; }\n' + function + "require_network_off_marker bios-usb\n"
+    return subprocess.run(["/bin/bash", "-c", script, "proof", str(tmp_path)],  # noqa: S603
+                          capture_output=True, text=True, check=False)
+
+
+@pytest.mark.skipif(not Path("/bin/bash").exists(), reason="needs bash")
+def test_qemu_gate_requires_firewall_and_network_off(tmp_path):
+    ok = ["BEAMO_WIPE_KIOSK_READY", "BEAMO_WIPE_FIREWALL_ACTIVE", "BEAMO_WIPE_NETWORK_OFF"]
+    assert _require(tmp_path, ok).returncode == 0
+    for lines in (
+        ["BEAMO_WIPE_NETWORK_OFF"],
+        ["BEAMO_WIPE_FIREWALL_ACTIVE"],
+        ok + ["BEAMO_WIPE_NETWORK_RUNNING"],
+        ["prefix BEAMO_WIPE_FIREWALL_ACTIVE", "BEAMO_WIPE_NETWORK_OFF"],
+        [],
+    ):
+        assert _require(tmp_path, lines).returncode != 0, lines
+
+
+def test_qemu_boot_probe_checks_the_network_state():
+    probe = QEMU.read_text(encoding="utf-8").split("\nboot_probe() {", 1)[1].split("\n}\n", 1)[0]
+    assert 'require_network_off_marker "$label"' in probe

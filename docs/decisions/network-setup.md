@@ -4,6 +4,8 @@
 > 2026-12-04 under the owner's delegation; see
 > [refs-184-198-decisions.md](refs-184-198-decisions.md). Where that record differs
 > from a recommendation below, that record wins. Build status is tracked there.
+> Part A is built: the packages, iwd and systemd-networkd configuration
+> (IPv4 and IPv6, DHCP anonymity, random addresses) and nothing enabled at boot.
 
 > **Status: PROPOSAL — design only, nothing adopted or built.** Prepared
 > 2026-11-19 by Claude (Opus 5.5) from the Notion Ref 186 title, the Ref 184

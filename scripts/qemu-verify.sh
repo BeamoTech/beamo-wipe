@@ -1277,6 +1277,27 @@ require_usb_layout_marker() {
   return 1
 }
 
+# Refs 186/187: every boot loads the firewall and starts no network service;
+# only an install journey may start one (D186-5).
+require_network_off_marker() {
+  local label="$1" serial lines
+  serial="$EVIDENCE_DIR/${label}-serial.txt"
+  for _attempt in $(seq 1 20); do
+    lines="$(tr -d '\r' <"$serial" 2>/dev/null || true)"
+    if grep -Fxq BEAMO_WIPE_NETWORK_RUNNING <<<"$lines"; then
+      break
+    fi
+    if grep -Fxq BEAMO_WIPE_FIREWALL_ACTIVE <<<"$lines" \
+      && grep -Fxq BEAMO_WIPE_NETWORK_OFF <<<"$lines"; then
+      printf 'QEMU %s booted with the firewall loaded and no network service\n' "$label" >&2
+      return 0
+    fi
+    sleep 1
+  done
+  echo "QEMU $label did not prove the firewall is loaded and the network is off" >&2
+  return 1
+}
+
 report_marker_summary() {
   local label="$1" marker count
   for marker in \
@@ -2024,6 +2045,7 @@ boot_probe() {
   fi
   require_computer_check_marker "$label"
   require_usb_layout_marker "$label"
+  require_network_off_marker "$label"
   if [[ "$exercise_export" == yes ]]; then
     drive_report_export "$label" "$qmp_socket" "$method_key" "$confirmation_token" "$done_limit" "$report_img"
   elif [[ "$exercise_export" == screen-awake ]]; then

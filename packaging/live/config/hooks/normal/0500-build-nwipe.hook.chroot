@@ -170,9 +170,61 @@ fi
 # owned directly by the systemd kiosk service, never an autologin shell.
 # live-build's chroot is not PID 1, so `systemctl mask` is often a no-op.
 # Write the mask units as symlinks; keep systemctl as a best-effort extra.
+# There is no NTP (Notion Ref 187, D187-1): timesyncd stays masked.
 systemctl mask NetworkManager.service wpa_supplicant.service \
-  systemd-networkd.service systemd-networkd.socket systemd-timesyncd.service \
+  systemd-timesyncd.service \
   ssh.service ssh.socket sshd.service sshd.socket || true
+for unit in NetworkManager.service wpa_supplicant.service \
+  systemd-timesyncd.service nftables.service
+do
+  ln -sfn /dev/null "/etc/systemd/system/${unit}"
+done
+# Notion Refs 186 and 187: the install journeys' network (iwd,
+# systemd-networkd, systemd-resolved). Debian enables these when they are
+# installed. Nothing network-facing may start at boot (D186-5): only an
+# install journey starts them, and each requires the Beamo firewall
+# (includes.chroot/etc/systemd/system/*.service.d/beamo-firewall.conf).
+# The D-Bus aliases go too, so no bus request can start one.
+for link in \
+  /etc/systemd/system/multi-user.target.wants/iwd.service \
+  /etc/systemd/system/dbus-net.connman.iwd.service \
+  /etc/systemd/system/multi-user.target.wants/systemd-networkd.service \
+  /etc/systemd/system/sockets.target.wants/systemd-networkd.socket \
+  /etc/systemd/system/network-online.target.wants/systemd-networkd-wait-online.service \
+  /etc/systemd/system/sysinit.target.wants/systemd-network-generator.service \
+  /etc/systemd/system/dbus-org.freedesktop.network1.service \
+  /etc/systemd/system/sysinit.target.wants/systemd-resolved.service \
+  /etc/systemd/system/multi-user.target.wants/systemd-resolved.service \
+  /etc/systemd/system/dbus-org.freedesktop.resolve1.service
+do
+  rm -f -- "$link"
+done
+if find /etc/systemd/system /lib/systemd/system -path '*.wants/*' \( \
+    -name 'iwd.service' -o -name 'systemd-networkd*' -o -name 'systemd-resolved*' \
+    -o -name 'systemd-network-generator*' -o -name 'NetworkManager*' \
+    -o -name 'wpa_supplicant*' -o -name 'nftables*' -o -name 'systemd-timesyncd*' \
+  \) -print | grep -q .; then
+  echo "ERROR: a network service is still enabled at boot" >&2
+  exit 1
+fi
+# D187-4: the downloader's own account is the only identity the firewall
+# lets connect out (with DHCP and DNS for it). It owns no files.
+if ! getent passwd beamo-dl >/dev/null; then
+  useradd --system --user-group --no-create-home --home-dir /nonexistent \
+    --shell /usr/sbin/nologin beamo-dl
+fi
+for account in beamo-dl systemd-network systemd-resolve; do
+  if ! getent passwd "$account" >/dev/null; then
+    echo "ERROR: firewall account $account is missing" >&2
+    exit 1
+  fi
+done
+# The firewall and the clock floor run at every boot, before any network
+# service could start.
+mkdir -p /etc/systemd/system/sysinit.target.wants
+for unit in beamo-wipe-firewall.service beamo-wipe-clock-floor.service; do
+  ln -sfn "/etc/systemd/system/${unit}" "/etc/systemd/system/sysinit.target.wants/${unit}"
+done
 for tty in tty1 tty2 tty3 tty4 tty5 tty6; do
   ln -sfn /dev/null "/etc/systemd/system/getty@${tty}.service"
   systemctl mask "getty@${tty}.service" || true
@@ -208,6 +260,7 @@ ln -sfn /dev/null /etc/systemd/system/ctrl-alt-del.target
 systemctl mask ctrl-alt-del.target || true
 chmod 755 /usr/local/bin/beamo-wipe
 chmod 755 /usr/local/sbin/beamo-wipe-kiosk
+chmod 755 /usr/local/sbin/beamo-wipe-clock-floor
 mkdir -p /etc/systemd/system/multi-user.target.wants
 ln -sfn /etc/systemd/system/beamo-wipe-kiosk.service \
   /etc/systemd/system/multi-user.target.wants/beamo-wipe-kiosk.service
@@ -215,6 +268,12 @@ ln -sfn /etc/systemd/system/beamo-wipe-kiosk.service \
 # a macOS bind mount can otherwise preserve host UID/GID values in the chroot.
 chown -R root:root /usr/lib/beamo-wipe /usr/local/bin/beamo-wipe \
   /usr/local/sbin/beamo-wipe-kiosk /etc/systemd/system/beamo-wipe-kiosk.service \
+  /usr/local/sbin/beamo-wipe-clock-floor \
+  /etc/systemd/system/beamo-wipe-firewall.service \
+  /etc/systemd/system/beamo-wipe-clock-floor.service \
+  /etc/systemd/system/iwd.service.d /etc/systemd/system/systemd-networkd.service.d \
+  /etc/systemd/system/systemd-resolved.service.d \
+  /etc/iwd/main.conf /etc/systemd/network /etc/systemd/resolved.conf.d \
   /etc/systemd/logind.conf.d/beamo-kiosk.conf \
   /etc/systemd/sleep.conf.d/beamo-kiosk.conf \
   /etc/systemd/system.conf.d/beamo-kiosk.conf \
@@ -225,13 +284,22 @@ chmod 0644 /etc/systemd/logind.conf.d/beamo-kiosk.conf \
   /etc/systemd/sleep.conf.d/beamo-kiosk.conf \
   /etc/systemd/system.conf.d/beamo-kiosk.conf \
   /etc/sysctl.d/90-beamo-kiosk.conf \
-  /etc/X11/xorg.conf.d/10-beamo.conf /etc/X11/beamo-safe-video.conf
+  /etc/X11/xorg.conf.d/10-beamo.conf /etc/X11/beamo-safe-video.conf \
+  /etc/systemd/system/beamo-wipe-firewall.service \
+  /etc/systemd/system/beamo-wipe-clock-floor.service \
+  /etc/systemd/system/iwd.service.d/beamo-firewall.conf \
+  /etc/systemd/system/systemd-networkd.service.d/beamo-firewall.conf \
+  /etc/systemd/system/systemd-resolved.service.d/beamo-firewall.conf \
+  /etc/iwd/main.conf /etc/systemd/resolved.conf.d/beamo.conf \
+  /etc/systemd/network/80-beamo-wifi.network \
+  /etc/systemd/network/81-beamo-wired.network \
+  /etc/systemd/network/80-beamo-wired.link
 find /usr/lib/beamo-wipe /usr/share/beamo-wipe /usr/share/doc/beamo-wipe \
   -type d -exec chmod 0755 {} +
 find /usr/lib/beamo-wipe /usr/share/beamo-wipe /usr/share/doc/beamo-wipe \
   -type f -exec chmod 0644 {} +
 chmod 0755 /usr/lib/beamo-wipe/nwipe /usr/local/bin/beamo-wipe \
-  /usr/local/sbin/beamo-wipe-kiosk
+  /usr/local/sbin/beamo-wipe-kiosk /usr/local/sbin/beamo-wipe-clock-floor
 if find /usr/lib/beamo-wipe /usr/local/bin/beamo-wipe \
   /usr/local/sbin/beamo-wipe-kiosk /usr/share/beamo-wipe \
   \( ! -user root -o ! -group root -o -perm /022 \) -print | grep -q .; then

@@ -1,0 +1,40 @@
+#!/usr/sbin/nft -f
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Beamo Wipe live firewall (Notion Ref 187, D187-4 and D187-5).
+#
+# Loaded at every boot, before any network service can start, and required
+# by each of them. Nothing may connect in. Only these may connect out:
+# - the downloader account (beamo-dl), over HTTPS only;
+# - systemd-networkd's DHCP client and systemd-resolved's DNS lookups,
+#   which the downloader needs.
+# IPv4 and IPv6 get the same rules (inet family).
+flush ruleset
+
+table inet beamo_wipe {
+  chain input {
+    type filter hook input priority filter; policy drop;
+    iif "lo" accept
+    ct state invalid drop
+    ct state established,related accept
+    # DHCP replies and IPv6 link configuration.
+    udp sport 67 udp dport 68 accept
+    ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept
+    icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert, nd-redirect, packet-too-big, destination-unreachable, time-exceeded, parameter-problem } accept
+  }
+
+  chain forward {
+    type filter hook forward priority filter; policy drop;
+  }
+
+  chain output {
+    type filter hook output priority filter; policy drop;
+    oif "lo" accept
+    ct state invalid drop
+    ct state established,related accept
+    icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit, mld2-listener-report } accept
+    meta skuid "systemd-network" udp dport { 67, 547 } accept
+    meta skuid "systemd-resolve" udp dport 53 accept
+    meta skuid "systemd-resolve" tcp dport 53 accept
+    meta skuid "beamo-dl" tcp dport 443 accept
+  }
+}

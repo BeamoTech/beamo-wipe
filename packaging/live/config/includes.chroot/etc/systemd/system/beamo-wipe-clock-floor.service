@@ -1,0 +1,13 @@
+[Unit]
+Description=Beamo Wipe clock floor: never earlier than this release's build
+Documentation=file:///usr/share/doc/beamo-wipe
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target time-set.target shutdown.target
+Wants=time-set.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/beamo-wipe-clock-floor

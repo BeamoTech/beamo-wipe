@@ -134,6 +134,8 @@ def _kiosk_markers(cmdline: str, tmp_path: Path) -> list[str]:
         .replace(">/dev/ttyS0", f">>{serial}")
         # The Computer check reads this host; its marker has its own tests.
         .replace("timeout 5 python3 -I -c", "false")
+        # Never ask this host's service manager; the network markers have their own tests.
+        .replace("systemctl is-active --quiet", "false")
     )
     script = "set -eu\nsay() { :; }\n" + block
     result = subprocess.run(["sh", "-c", script], capture_output=True, text=True, timeout=10)

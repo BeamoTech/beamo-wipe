@@ -1,0 +1,22 @@
+# Notion Ref 186: Ethernet and phone tethering over USB (D186-2): Android
+# (RNDIS, CDC NCM/ECM) and iPhone (ipheth) appear as Ethernet links.
+[Match]
+Type=ether
+Kind=!*
+
+[Network]
+DHCP=yes
+IPv6AcceptRA=yes
+LinkLocalAddressing=ipv6
+LLMNR=no
+MulticastDNS=no
+
+[DHCPv4]
+Anonymize=yes
+SendHostname=no
+
+[DHCPv6]
+SendHostname=no
+
+[IPv6AcceptRA]
+UseDNS=yes
