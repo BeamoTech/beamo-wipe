@@ -261,32 +261,73 @@ def read_power_item(root: Path = Path("/")) -> Item:
         return Item(POWER, PASSED, POWER_MAINS)
     if status.ac is False and status.batteries:
         return Item(POWER, WARNING, POWER_BATTERY)
-    if status.ac is None and not status.batteries and status.complete:
-        return Item(POWER, PASSED, POWER_MAINS)  # desktop without power telemetry
+    # No power supply readings prove neither a desktop nor wall power: a
+    # laptop whose readings are missing must not pass.
     return Item(POWER, UNAVAILABLE, UNKNOWN)
 
 
+# PCI class codes (class, subclass): 0x0200 Ethernet, 0x0280 other network
+# controller, which is how PCI Wi-Fi cards report themselves.
+_PCI_NETWORK_KINDS = (("0x0200", NET_ETHERNET), ("0x0280", NET_WIFI))
+
+
+def _hardware_network_kinds(root: Path) -> set[str]:
+    """Network hardware visible outside any network namespace.
+
+    The kiosk runs with PrivateNetwork=yes, so its /sys/class/net holds only
+    loopback. PCI devices and Wi-Fi radios (ieee80211 phys) are still listed.
+    """
+    kinds: set[str] = set()
+    try:
+        if any(True for _ in (root / "sys/class/ieee80211").iterdir()):
+            kinds.add(NET_WIFI)
+    except OSError:
+        pass
+    try:
+        devices = sorted((root / "sys/bus/pci/devices").iterdir())
+    except OSError:
+        return kinds
+    for device in devices:
+        try:
+            pci_class = _read_text(device / "class").lower()
+        except (OSError, UnicodeError):
+            continue
+        for prefix, kind in _PCI_NETWORK_KINDS:
+            if pci_class.startswith(prefix):
+                kinds.add(kind)
+    return kinds
+
+
 def read_network(root: Path = Path("/")) -> Item:
-    """Physical Ethernet and Wi-Fi interfaces. Names and addresses are not kept."""
+    """Physical Ethernet and Wi-Fi hardware. Names and addresses are not kept."""
     net = root / "sys/class/net"
     try:
         interfaces = sorted(net.iterdir())
     except OSError:
-        return Item(NETWORK, UNAVAILABLE, UNKNOWN)
-    kinds = set()
+        interfaces = []
+    kinds = _hardware_network_kinds(root)
+    visible_non_loopback = False
     try:
         for interface in interfaces:
-            if interface.name == "lo" or not (interface / "device").exists():
-                continue  # loopback and virtual interfaces have no device
+            if interface.name == "lo":
+                continue
+            visible_non_loopback = True
+            if not (interface / "device").exists():
+                continue  # virtual interfaces have no device
             if (interface / "wireless").exists() or (interface / "phy80211").exists():
                 kinds.add(NET_WIFI)
             elif _read_text(interface / "type") == "1":
                 kinds.add(NET_ETHERNET)
     except (OSError, UnicodeError):
         return Item(NETWORK, UNAVAILABLE, UNKNOWN)
-    if not kinds:
+    if kinds:
+        return Item(NETWORK, PASSED, ",".join(sorted(kinds)))
+    if visible_non_loopback:
+        # This view holds real interfaces, none of them hardware.
         return Item(NETWORK, WARNING, NET_NONE)
-    return Item(NETWORK, PASSED, ",".join(sorted(kinds)))
+    # Only loopback is visible, as in the kiosk's private network namespace:
+    # a USB adapter could be present but unseen, so this is not "none".
+    return Item(NETWORK, UNAVAILABLE, UNKNOWN)
 
 
 def disks_item(selectable_sizes: Optional[Sequence[int]]) -> Item:

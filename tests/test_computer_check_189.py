@@ -208,9 +208,10 @@ def test_power_states(tmp_path):
     ac(on_battery, "0")
     battery(on_battery)
     assert cc.read_power_item(on_battery) == cc.Item(cc.POWER, cc.WARNING, cc.POWER_BATTERY)
-    desktop = tmp_path / "desktop"
-    (desktop / "sys/class/power_supply").mkdir(parents=True)
-    assert cc.read_power_item(desktop).value == cc.POWER_MAINS
+    # No readings prove neither a desktop nor wall power (Greptile, PR #163).
+    no_readings = tmp_path / "no-readings"
+    (no_readings / "sys/class/power_supply").mkdir(parents=True)
+    assert cc.read_power_item(no_readings) == cc.Item(cc.POWER, cc.UNAVAILABLE, cc.UNKNOWN)
     assert cc.read_power_item(tmp_path / "missing").state == cc.UNAVAILABLE
 
 
@@ -226,6 +227,36 @@ def test_network_hardware(tmp_path):
     assert item.value == "ethernet,wifi"
     assert "enp1s0" not in item.value and "wlp2s0" not in item.value
     assert cc.read_network(tmp_path / "missing").state == cc.UNAVAILABLE
+
+
+def pci_device(root: Path, slot: str, pci_class: str) -> None:
+    write(root / "sys/bus/pci/devices" / slot / "class", pci_class + "\n")
+
+
+def test_private_network_namespace_is_not_reported_as_no_hardware(tmp_path):
+    # The kiosk runs with PrivateNetwork=yes: /sys/class/net holds loopback only.
+    root = tmp_path / "kiosk"
+    interface(root, "lo", device=False, kind="772")
+    pci_device(root, "0000:00:00.0", "0x060000")  # host bridge
+    assert cc.read_network(root) == cc.Item(cc.NETWORK, cc.UNAVAILABLE, cc.UNKNOWN)
+    pci_device(root, "0000:01:00.0", "0x020000")
+    assert cc.read_network(root) == cc.Item(cc.NETWORK, cc.PASSED, cc.NET_ETHERNET)
+    pci_device(root, "0000:02:00.0", "0x028000")
+    assert cc.read_network(root).value == "ethernet,wifi"
+
+
+def test_wifi_radio_is_seen_from_any_namespace(tmp_path):
+    root = tmp_path / "kiosk"
+    interface(root, "lo", device=False, kind="772")
+    (root / "sys/class/ieee80211/phy0").mkdir(parents=True)
+    assert cc.read_network(root) == cc.Item(cc.NETWORK, cc.PASSED, cc.NET_WIFI)
+
+
+def test_unreadable_pci_class_is_skipped(tmp_path):
+    root = tmp_path / "pc"
+    interface(root, "lo", device=False, kind="772")
+    write(root / "sys/bus/pci/devices/0000:01:00.0/class", b"\xff\n")
+    assert cc.read_network(root).state == cc.UNAVAILABLE
 
 
 def test_disks_item_counts_discovery_only():
