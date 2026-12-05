@@ -250,14 +250,15 @@ log "artifact checksums verified"
 QEMU_USB_SHA="$(sha256sum "$USB_IMAGE" | awk '{print $1}')"
 QEMU_USB_FULL_SHA="$(sha256sum "$USB_FULL_IMAGE" | awk '{print $1}')"
 # D185-1: the full-layout image must carry this exact system image. Its
-# receipt must name this system image and its partition 1 bytes (1 MiB to
-# 2 GiB) are compared directly, so a leftover full image from another build
-# in dist/ can never be tested or recorded as this one.
-QEMU_USB_FULL_SYSTEM_SHA="$(python3 -c \
-  'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["system_image_sha256"])' \
-  "$USB_FULL_IMAGE.json")" || QEMU_USB_FULL_SYSTEM_SHA=""
-[[ "$QEMU_USB_FULL_SYSTEM_SHA" == "$QEMU_USB_SHA" ]] || {
-  echo 'ABORT: full-layout USB image receipt names another system image' >&2
+# receipt must name this system image and the full image's own hash, and its
+# partition 1 bytes (1 MiB to 2 GiB) are compared directly, so a leftover full
+# image or receipt from another build in dist/ can never be tested or recorded
+# as this one.
+QEMU_USB_FULL_RECEIPT="$(python3 -c \
+  'import json,sys; r = json.load(open(sys.argv[1], encoding="utf-8")); print(r["system_image_sha256"], r["sha256"])' \
+  "$USB_FULL_IMAGE.json")" || QEMU_USB_FULL_RECEIPT=""
+[[ "$QEMU_USB_FULL_RECEIPT" == "$QEMU_USB_SHA $QEMU_USB_FULL_SHA" ]] || {
+  echo 'ABORT: full-layout USB image receipt names another system image or another full image' >&2
   exit 2
 }
 cmp -s -i 1048576 -n $((2047 * 1048576)) "$USB_IMAGE" "$USB_FULL_IMAGE" || {

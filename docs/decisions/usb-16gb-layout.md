@@ -128,6 +128,7 @@
 | New state/cache module | Mount, journal, cache I/O as §5 | Power-loss and corruption fixtures on regular files only |
 | `docs/manufacturing.md` | Capacity rule uses the new image size; qualification adds a minimum byte count | — |
 | QEMU gate | Boot the 3-partition image on BIOS and UEFI | Hosted gate (final candidate only) |
+| Physical (Ref 208) | Windows/macOS insertion behaviour; firmware boot with extra partitions | Physical rows, Jack's authorization |
 
 **Where part 1 put the work (2026-12-05).** The full-layout image is built by a
 new `scripts/build_full_layout_image.py` from the unchanged system image that
@@ -137,8 +138,7 @@ inside `build-usb-image.sh`. The read-only resolver is a new
 identification and disk selection are exactly as before. The QEMU gate boots
 the full-layout image writable on BIOS and UEFI and checks that the image
 carries the tested system image's partition 1 bytes and names it in its
-receipt.
-| Physical (Ref 208) | Windows/macOS insertion behaviour; firmware boot with extra partitions | Physical rows, Jack's authorization |
+receipt, and that the receipt names the full image's own hash.
 
 ## 7. Risks
 
