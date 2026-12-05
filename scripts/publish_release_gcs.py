@@ -737,6 +737,8 @@ def _qemu_evidence_names() -> list[str]:
         "uefi",
         "bios-usb",
         "uefi-usb",
+        "bios-full-usb",
+        "uefi-full-usb",
         "secureboot-usb",
         "bios-speech-usb",
         "uefi-speech-usb",

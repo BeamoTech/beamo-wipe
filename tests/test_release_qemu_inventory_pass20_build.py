@@ -44,6 +44,8 @@ def _qemu_gate_output_names() -> set[str]:
         "uefi",
         "bios-usb",
         "uefi-usb",
+        "bios-full-usb",
+        "uefi-full-usb",
         "secureboot-usb",
         "bios-speech-usb",
         "uefi-speech-usb",

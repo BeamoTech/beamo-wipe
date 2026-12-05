@@ -4,8 +4,14 @@
 > 2026-12-04 under the owner's delegation; see
 > [refs-184-198-decisions.md](refs-184-198-decisions.md). Where that record differs
 > from a recommendation below, that record wins. Build status is tracked there.
+> Part 1 is built: `scripts/build_full_layout_image.py` (the full-layout image
+> from the system image), `src/beamo_wipe/usb_layout.py` (read-only resolver of
+> the identified boot disk's partitions) and the BIOS and UEFI QEMU boots, with
+> the stick writable so only its boot identity can hide it. §6 below is the
+> original plan; where part 1 put the work elsewhere, the note under §6 says so.
 
-> **Status: PROPOSAL — design only, nothing adopted or built.** Prepared
+> **Original status (2026-11-19, superseded by the update above): PROPOSAL —
+> design only, nothing adopted or built.** Prepared
 > 2026-11-19 by Claude (Opus 5.5) from the Notion Ref 185 title and the
 > repository at main `62cdd345`. The full Notion row text was not available;
 > where this record assumes a requirement, it says so.
@@ -84,7 +90,11 @@
 
 1. **Find state and cache only through the boot disk.** Use them only when
    they are partitions 2 and 3 of the disk `identify_boot_path` already
-   identified, with the expected PARTUUIDs and types. **Never mount by label**:
+   identified, with the expected PARTUUIDs, types, starts and sizes. A
+   partition counts as damaged (D185-4 may re-create its file system) only when
+   it is provably this disk's own partition in its place: lsblk type `part`,
+   this disk's signature and its entry number in its PARTUUID, MBR type, start
+   and size. Anything less certain is unknown. **Never mount by label**:
    an internal disk could carry a `BEAMO_CACHE` label. If anything does not
    match, the areas are unavailable; erase still works, install is offered
    only if D185-4 allows recovery.
@@ -114,6 +124,16 @@
 | New state/cache module | Mount, journal, cache I/O as §5 | Power-loss and corruption fixtures on regular files only |
 | `docs/manufacturing.md` | Capacity rule uses the new image size; qualification adds a minimum byte count | — |
 | QEMU gate | Boot the 3-partition image on BIOS and UEFI | Hosted gate (final candidate only) |
+
+**Where part 1 put the work (2026-12-05).** The full-layout image is built by a
+new `scripts/build_full_layout_image.py` from the unchanged system image that
+`build-usb-image.sh` still produces (D185-1: two images from one build), not
+inside `build-usb-image.sh`. The read-only resolver is a new
+`src/beamo_wipe/usb_layout.py`; `discover.py` is unchanged, so boot
+identification and disk selection are exactly as before. The QEMU gate boots
+the full-layout image writable on BIOS and UEFI and checks that the image
+carries the tested system image's partition 1 bytes and names it in its
+receipt.
 | Physical (Ref 208) | Windows/macOS insertion behaviour; firmware boot with extra partitions | Physical rows, Jack's authorization |
 
 ## 7. Risks

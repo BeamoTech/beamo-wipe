@@ -37,6 +37,9 @@ if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
 fi
 ISO="$ROOT/dist/beamo-wipe-${VERSION}-amd64.iso"
 USB_IMAGE="$ROOT/dist/beamo-wipe-${VERSION}-amd64.img"
+# Ref 185 (D185-1): the full-layout image has the same partition 1 plus the
+# BEAMO_STATE and BEAMO_CACHE partitions, and must boot and protect itself too.
+USB_FULL_IMAGE="$ROOT/dist/beamo-wipe-${VERSION}-amd64-full.img"
 MANIFEST="$ROOT/dist/beamo-wipe-${VERSION}-amd64.manifest.json"
 [[ -f "$ISO" && -f "$MANIFEST" ]] || {
   echo "ABORT: exact versioned ISO and manifest are required" >&2
@@ -240,10 +243,28 @@ git rev-parse HEAD >"$EVIDENCE_DIR/source-commit.txt"
   cd "$ROOT/dist"
   sha256sum -c "$(basename "$ISO").sha256"
   sha256sum -c "$(basename "$USB_IMAGE").sha256"
+  sha256sum -c "$(basename "$USB_FULL_IMAGE").sha256"
   sha256sum -c "$(basename "$MANIFEST").sha256"
 ) >"$EVIDENCE_DIR/checksums.txt" 2>&1
 log "artifact checksums verified"
 QEMU_USB_SHA="$(sha256sum "$USB_IMAGE" | awk '{print $1}')"
+QEMU_USB_FULL_SHA="$(sha256sum "$USB_FULL_IMAGE" | awk '{print $1}')"
+# D185-1: the full-layout image must carry this exact system image. Its
+# receipt must name this system image and its partition 1 bytes (1 MiB to
+# 2 GiB) are compared directly, so a leftover full image from another build
+# in dist/ can never be tested or recorded as this one.
+QEMU_USB_FULL_SYSTEM_SHA="$(python3 -c \
+  'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["system_image_sha256"])' \
+  "$USB_FULL_IMAGE.json")" || QEMU_USB_FULL_SYSTEM_SHA=""
+[[ "$QEMU_USB_FULL_SYSTEM_SHA" == "$QEMU_USB_SHA" ]] || {
+  echo 'ABORT: full-layout USB image receipt names another system image' >&2
+  exit 2
+}
+cmp -s -i 1048576 -n $((2047 * 1048576)) "$USB_IMAGE" "$USB_FULL_IMAGE" || {
+  echo 'ABORT: full-layout USB image does not carry this system image' >&2
+  exit 2
+}
+# End of the full-layout binding (D185-1).
 QEMU_ISO_SHA="$(PYTHONPATH="$ROOT/src" python3 -c \
   'import json,os,pathlib,sys; from beamo_wipe.release_manifest import verify_build_manifest; print(json.loads(verify_build_manifest(pathlib.Path(sys.argv[1]), allow_dirty=os.environ.get("ALLOW_DIRTY") == "1"))["artifact"]["iso_sha256"])' \
   "$MANIFEST")"
@@ -1232,6 +1253,29 @@ require_computer_check_marker() {
   return 1
 }
 
+# Ref 185: the live system's read-only layout check of its own boot disk.
+# Only the full-layout image has the state and cache areas; the system image
+# has partition 1 only, and an ISO boots from a CD-ROM, which has no layout.
+require_usb_layout_marker() {
+  local label="$1" marker serial
+  case "$label" in
+    *-full-usb) marker=BEAMO_WIPE_USB_LAYOUT_FULL ;;
+    *-usb) marker=BEAMO_WIPE_USB_LAYOUT_SYSTEM ;;
+    *) marker=BEAMO_WIPE_USB_LAYOUT_UNKNOWN ;;
+  esac
+  serial="$EVIDENCE_DIR/${label}-serial.txt"
+  for _attempt in $(seq 1 20); do
+    if tr -d '\r' <"$serial" 2>/dev/null | grep -Fxq "$marker"; then
+      printf 'QEMU %s reported USB layout %s\n' "$label" "$marker" >&2
+      return 0
+    fi
+    sleep 1
+  done
+  echo "QEMU $label never reported $marker" >&2
+  tr -d '\r' <"$serial" 2>/dev/null | grep -E '^BEAMO_WIPE_USB_LAYOUT_[A-Z]+$' >&2 || true
+  return 1
+}
+
 report_marker_summary() {
   local label="$1" marker count
   for marker in \
@@ -1900,11 +1944,12 @@ boot_probe() {
   local media_args=(-cdrom "$ISO" -boot order=d)
   if [[ "$label" == *-usb ]]; then
     boot_media="$USB_IMAGE"
+    [[ "$label" != *-full-usb ]] || boot_media="$USB_FULL_IMAGE"
     # A writable stick (QEMU keeps guest writes in a discarded overlay) proves
     # the boot USB is excluded by its identity, not by a read-only flag.
     local boot_access=readonly=on
     [[ "${QEMU_BOOT_WRITABLE:-0}" != 1 ]] || boot_access=snapshot=on
-    media_args=(-drive "if=none,id=beamo-boot-media,format=raw,$boot_access,file=$USB_IMAGE"
+    media_args=(-drive "if=none,id=beamo-boot-media,format=raw,$boot_access,file=$boot_media"
       -device "usb-storage,drive=beamo-boot-media,serial=BEAMOBOOT,bootindex=1")
   fi
   # Real PCs erase SATA (AHCI) and NVMe disks; the method journeys use virtio.
@@ -1977,6 +2022,7 @@ boot_probe() {
     wait_for_marker "$label" 'BEAMO_WIPE_SECURE_BOOT=1' 20
   fi
   require_computer_check_marker "$label"
+  require_usb_layout_marker "$label"
   if [[ "$exercise_export" == yes ]]; then
     drive_report_export "$label" "$qmp_socket" "$method_key" "$confirmation_token" "$done_limit" "$report_img"
   elif [[ "$exercise_export" == screen-awake ]]; then
@@ -2393,6 +2439,15 @@ uefi_boot_probe uefi ovmf-vars.fd
 boot_probe bios-usb no
 uefi_boot_probe uefi-usb ovmf-usb-vars.fd
 
+# Ref 185: the full-layout stick must boot, report its layout and still be
+# excluded from the disk list, on both firmware types. It boots writable
+# (guest writes go to a discarded overlay; its hash is rechecked below), so a
+# read-only flag cannot hide it: only its boot identity can.
+QEMU_BOOT_WRITABLE=1
+boot_probe bios-full-usb no
+uefi_boot_probe uefi-full-usb ovmf-full-usb-vars.fd
+QEMU_BOOT_WRITABLE=0
+
 # Both real USB boot menus must select the new view, not merely contain its text.
 boot_probe bios-speech-usb no
 uefi_boot_probe uefi-speech-usb ovmf-speech-vars.fd
@@ -2526,9 +2581,14 @@ if [[ "$(sha256sum "$USB_IMAGE" | awk '{print $1}')" != "$QEMU_USB_SHA" ]]; then
   echo 'ABORT: USB image changed during QEMU verification' >&2
   exit 2
 fi
+if [[ "$(sha256sum "$USB_FULL_IMAGE" | awk '{print $1}')" != "$QEMU_USB_FULL_SHA" ]]; then
+  echo 'ABORT: full-layout USB image changed during QEMU verification' >&2
+  exit 2
+fi
 log "usb_image_sha256=$QEMU_USB_SHA"
-printf 'iso_sha256=%s\nusb_image_sha256=%s\nnwipe_sha256=%s\nsource_commit=%s\nbuild_id=%s\nrepetitions=2\ncases=%s\neveryday=pass\nextra=pass\nquick_zero=pass\nbios=pass\nuefi=pass\nbios_usb=pass\nuefi_usb=pass\nsecureboot_usb=pass\nspeech_bios_usb=pass\nspeech_uefi_usb=pass\ntroubleshoot_bios_usb=pass\ntroubleshoot_uefi_usb=pass\nsata_bios_usb=pass\nnvme_uefi_usb=pass\nexfat_report=pass\nwritable_boot_usb=pass\nreport_export=pass\n' \
-  "$(sha256sum "$ISO" | awk '{print $1}')" "$QEMU_USB_SHA" "$shipped_sha" \
+log "usb_full_image_sha256=$QEMU_USB_FULL_SHA"
+printf 'iso_sha256=%s\nusb_image_sha256=%s\nusb_full_image_sha256=%s\nnwipe_sha256=%s\nsource_commit=%s\nbuild_id=%s\nrepetitions=2\ncases=%s\neveryday=pass\nextra=pass\nquick_zero=pass\nbios=pass\nuefi=pass\nbios_usb=pass\nuefi_usb=pass\nfull_layout_bios_usb=pass\nfull_layout_uefi_usb=pass\nsecureboot_usb=pass\nspeech_bios_usb=pass\nspeech_uefi_usb=pass\ntroubleshoot_bios_usb=pass\ntroubleshoot_uefi_usb=pass\nsata_bios_usb=pass\nnvme_uefi_usb=pass\nexfat_report=pass\nwritable_boot_usb=pass\nreport_export=pass\n' \
+  "$(sha256sum "$ISO" | awk '{print $1}')" "$QEMU_USB_SHA" "$QEMU_USB_FULL_SHA" "$shipped_sha" \
   "$(tr -d '\n' <"$EVIDENCE_DIR/source-commit.txt")" \
   "${BUILD_ID:-local}" "${EXECUTED_CASES}" \
   >"$EVIDENCE_DIR/summary.txt"

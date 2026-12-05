@@ -38,6 +38,18 @@ Physical rows for sticks (PHY-MFG) are in the [#116 packet](acceptance/physical/
   tool (for example `f3write`/`f3read` on Linux). Those units ship only after
   being rewritten with the golden image and passing readback. *Starting point:*
   5 units per shipment.
+- **Full-layout sticks (Ref 185, D185-1/D185-2).** Beamo-sold sticks will carry
+  the full-layout image: partition 1 byte-identical to the 2 GiB system image,
+  then the empty ext4 `BEAMO_STATE` (256 MiB) and `BEAMO_CACHE` partitions,
+  ending at exactly 14 000 MiB (14 680 064 000 bytes). Its genuine capacity must
+  be at least that byte count; "16 GB" parts normally hold about 14 800-15 260 MiB.
+  *Starting point:* measure 5 samples per supplier part and keep at least 2 %
+  margin above 14 000 MiB. The CI gate builds this image
+  (`scripts/build_full_layout_image.py`) and boots it on BIOS and UEFI in QEMU.
+  It is **not yet part of a signed release**, so section 1 still allows only
+  the system image until a release publishes the full-layout image too.
+  Physical insertion on Windows/macOS and firmware boot with the extra
+  partitions remain **NOT TESTED** (Ref 208).
 - Dual USB-A/C sticks: check both connectors at first article (readback, boot).
 - Some sticks report as fixed (non-removable) disks. Boot-USB exclusion ignores
   that flag ([boot exclusion signals](boot-exclusion-signals.md)), but live-boot

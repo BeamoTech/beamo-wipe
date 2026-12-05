@@ -53,6 +53,12 @@ if [ -c /dev/ttyS0 ]; then
   case "$check_marker" in
     BEAMO_WIPE_CHECK_*) printf '%s\n' "$check_marker" >/dev/ttyS0 2>/dev/null || true ;;
   esac
+  # Ref 185: the boot stick's layout (full, system only, damaged, unknown), read-only.
+  layout_marker="$(timeout 5 python3 -I -c 'from beamo_wipe.usb_layout import main; raise SystemExit(main())' 2>/dev/null || true)"
+  case "$layout_marker" in
+    BEAMO_WIPE_USB_LAYOUT_FULL|BEAMO_WIPE_USB_LAYOUT_SYSTEM|BEAMO_WIPE_USB_LAYOUT_DAMAGED|BEAMO_WIPE_USB_LAYOUT_UNKNOWN)
+      printf '%s\n' "$layout_marker" >/dev/ttyS0 2>/dev/null || true ;;
+  esac
   if [ "$UI_MODE" = accessible ]; then
     printf '%s\n' BEAMO_WIPE_UI_MODE=accessible >/dev/ttyS0 2>/dev/null || true
   fi
