@@ -249,6 +249,22 @@ git rev-parse HEAD >"$EVIDENCE_DIR/source-commit.txt"
 log "artifact checksums verified"
 QEMU_USB_SHA="$(sha256sum "$USB_IMAGE" | awk '{print $1}')"
 QEMU_USB_FULL_SHA="$(sha256sum "$USB_FULL_IMAGE" | awk '{print $1}')"
+# D185-1: the full-layout image must carry this exact system image. Its
+# receipt must name this system image and its partition 1 bytes (1 MiB to
+# 2 GiB) are compared directly, so a leftover full image from another build
+# in dist/ can never be tested or recorded as this one.
+QEMU_USB_FULL_SYSTEM_SHA="$(python3 -c \
+  'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["system_image_sha256"])' \
+  "$USB_FULL_IMAGE.json")" || QEMU_USB_FULL_SYSTEM_SHA=""
+[[ "$QEMU_USB_FULL_SYSTEM_SHA" == "$QEMU_USB_SHA" ]] || {
+  echo 'ABORT: full-layout USB image receipt names another system image' >&2
+  exit 2
+}
+cmp -s -i 1048576 -n $((2047 * 1048576)) "$USB_IMAGE" "$USB_FULL_IMAGE" || {
+  echo 'ABORT: full-layout USB image does not carry this system image' >&2
+  exit 2
+}
+# End of the full-layout binding (D185-1).
 QEMU_ISO_SHA="$(PYTHONPATH="$ROOT/src" python3 -c \
   'import json,os,pathlib,sys; from beamo_wipe.release_manifest import verify_build_manifest; print(json.loads(verify_build_manifest(pathlib.Path(sys.argv[1]), allow_dirty=os.environ.get("ALLOW_DIRTY") == "1"))["artifact"]["iso_sha256"])' \
   "$MANIFEST")"
@@ -2424,9 +2440,13 @@ boot_probe bios-usb no
 uefi_boot_probe uefi-usb ovmf-usb-vars.fd
 
 # Ref 185: the full-layout stick must boot, report its layout and still be
-# excluded from the disk list, on both firmware types.
+# excluded from the disk list, on both firmware types. It boots writable
+# (guest writes go to a discarded overlay; its hash is rechecked below), so a
+# read-only flag cannot hide it: only its boot identity can.
+QEMU_BOOT_WRITABLE=1
 boot_probe bios-full-usb no
 uefi_boot_probe uefi-full-usb ovmf-full-usb-vars.fd
+QEMU_BOOT_WRITABLE=0
 
 # Both real USB boot menus must select the new view, not merely contain its text.
 boot_probe bios-speech-usb no

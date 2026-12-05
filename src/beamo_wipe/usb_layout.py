@@ -171,14 +171,17 @@ def _shape_ok(node: Dict[str, Any], spec: PartitionSpec, start_of: StartOf) -> b
     return _mbr_type(node) == spec.mbr_type and start_of(node) == spec.start and _size(node) == spec.size
 
 
+def _identity_ok(node: Dict[str, Any], spec: PartitionSpec, signature: str) -> bool:
+    """Which partition it is: a partition of this disk with its own entry number."""
+    return _text(node, "type").lower() == "part" and _partuuid_parts(node) == (signature, spec.number)
+
+
 def _matches(node: Dict[str, Any], spec: PartitionSpec, signature: str, start_of: StartOf) -> bool:
-    ids = _partuuid_parts(node)
     return (
-        _text(node, "type").lower() == "part"
+        _identity_ok(node, spec, signature)
         and _shape_ok(node, spec, start_of)
         and _text(node, "fstype").lower() == spec.fstype
         and _text(node, "label") == spec.label
-        and ids == (signature, spec.number)
     )
 
 
@@ -201,7 +204,7 @@ def resolve(blockdevices: Sequence[Dict[str, Any]], boot_path: Optional[str], *,
     if system is None:
         return Areas(LAYOUT_UNKNOWN, reasons=(REASON_SYSTEM_PARTITION,))
     signature = (_partuuid_parts(system) or ("", 0))[0]
-    if not (_shape_ok(system, SYSTEM, start_of) and _text(system, "fstype").lower() == "vfat"):
+    if not _matches(system, SYSTEM, signature, start_of):
         return Areas(LAYOUT_UNKNOWN, reasons=(REASON_SYSTEM_PARTITION,))
     if set(numbered) == {1}:
         return Areas(LAYOUT_SYSTEM_ONLY)
@@ -210,15 +213,18 @@ def resolve(blockdevices: Sequence[Dict[str, Any]], boot_path: Optional[str], *,
     reasons = []
     state = numbered[2]
     cache = numbered[3]
-    # A damaged area keeps its partition (number, type, start, size) but
-    # lost its file system, for example after a format in Windows. D185-4
-    # allows re-creating the file system inside that partition only.
+    # A damaged area is still this disk's own partition (lsblk type "part",
+    # this disk's signature and its entry number) in its place (MBR type,
+    # start, size), but lost its file system or label, for example after a
+    # format in Windows. D185-4 allows re-creating the file system inside
+    # that partition only, so anything less certain is unknown, never damaged.
     for node, spec, reason in ((state, STATE, REASON_STATE), (cache, CACHE, REASON_CACHE)):
         if not _matches(node, spec, signature, start_of):
             reasons.append(reason)
     if reasons:
-        shape_ok = all(_shape_ok(node, spec, start_of) for node, spec in ((state, STATE), (cache, CACHE)))
-        return Areas(LAYOUT_DAMAGED if shape_ok else LAYOUT_UNKNOWN, reasons=tuple(reasons))
+        ours = all(_identity_ok(node, spec, signature) and _shape_ok(node, spec, start_of)
+                   for node, spec in ((state, STATE), (cache, CACHE)))
+        return Areas(LAYOUT_DAMAGED if ours else LAYOUT_UNKNOWN, reasons=tuple(reasons))
     return Areas(LAYOUT_FULL, state=_path(state), cache=_path(cache))
 
 

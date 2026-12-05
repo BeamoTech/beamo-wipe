@@ -128,7 +128,13 @@ def test_unknown_boot_disk_means_no_areas(boot_path):
         (lambda c: c[1].update(label="NEW VOLUME"), L.LAYOUT_DAMAGED, L.REASON_STATE),
         (lambda c: c[2].update(size=L.CACHE_BYTES - L.MIB), L.LAYOUT_UNKNOWN, L.REASON_CACHE),
         (lambda c: c[1].update(parttype="0x07"), L.LAYOUT_UNKNOWN, L.REASON_STATE),
-        (lambda c: c[1].update(partuuid="ffffffff-02"), L.LAYOUT_DAMAGED, L.REASON_STATE),
+        # Not provably this disk's own partition: never "damaged" (D185-4 repair).
+        (lambda c: c[1].update(partuuid="ffffffff-02"), L.LAYOUT_UNKNOWN, L.REASON_STATE),
+        (lambda c: c[2].update(partuuid="ffffffff-03"), L.LAYOUT_UNKNOWN, L.REASON_CACHE),
+        (lambda c: c[1].update(type="disk"), L.LAYOUT_UNKNOWN, L.REASON_STATE),
+        (lambda c: c[2].update(type=""), L.LAYOUT_UNKNOWN, L.REASON_CACHE),
+        # Damaged in one area, foreign in the other: still unknown as a whole.
+        (lambda c: (c[1].update(fstype=""), c[2].update(partuuid="ffffffff-03")), L.LAYOUT_UNKNOWN, L.REASON_CACHE),
         # Moved with its contents, size and entry number intact: not ours.
         (lambda c: c[2].update(start=c[2]["start"] + 2048), L.LAYOUT_UNKNOWN, L.REASON_CACHE),
         (lambda c: c[1].update(start=None), L.LAYOUT_UNKNOWN, L.REASON_STATE),
@@ -152,6 +158,11 @@ def test_changed_areas_are_not_usable(mutate, layout, reason):
         [dict(system_part(), parttype="c12a7328-f81f-11d2-ba4b-00a0c93ec93b")],
         [dict(system_part(), size=L.SYSTEM_BYTES + L.MIB)],
         [dict(system_part(), start=4096), state_part(), cache_part()],
+        # The system partition is checked as fully as the areas.
+        [dict(system_part(), label="EVIL"), state_part(), cache_part()],
+        [dict(system_part(), label="EVIL")],
+        [dict(system_part(), type="disk"), state_part(), cache_part()],
+        [dict(system_part(), fstype="exfat")],
     ],
 )
 def test_unexpected_partition_sets_are_unknown(children):
@@ -464,3 +475,71 @@ def test_qemu_gate_accepts_the_expected_layout(tmp_path, label, marker):
 def test_qemu_gate_rejects_a_wrong_or_missing_layout(tmp_path, label, lines):
     result = _require_layout_marker(tmp_path, label, lines)
     assert result.returncode != 0
+
+
+def test_full_layout_probes_boot_a_writable_stick():
+    """``is_wipeable_disk`` refuses a read-only stick anyway, so only a writable
+    one proves the three-partition stick is hidden by its boot identity."""
+    source = QEMU.read_text(encoding="utf-8")
+    assert ("\nQEMU_BOOT_WRITABLE=1\nboot_probe bios-full-usb no\n"
+            "uefi_boot_probe uefi-full-usb ovmf-full-usb-vars.fd\nQEMU_BOOT_WRITABLE=0\n") in source
+    probe = source.split("\nboot_probe() {", 1)[1].split("\n}\n", 1)[0]
+    assert '[[ "${QEMU_BOOT_WRITABLE:-0}" != 1 ]] || boot_access=snapshot=on' in probe
+    # The guest's writes are discarded; the image's bytes are rechecked after every probe.
+    assert "full-layout USB image changed during QEMU verification" in source
+
+
+def _binding() -> str:
+    source = QEMU.read_text(encoding="utf-8")
+    start = source.index("# D185-1: the full-layout image must carry")
+    end = source.index("# End of the full-layout binding (D185-1).", start)
+    assert end < source.index("\nboot_probe bios-usb no\n")  # before any guest boots
+    return source[start:end]
+
+
+@pytest.mark.skipif(not Path("/bin/bash").exists() or shutil.which("cmp") is None,
+                    reason="needs bash and cmp")
+@pytest.mark.parametrize(
+    ("receipt", "flip", "message"),
+    [
+        ("other", None, "receipt names another system image"),
+        ("missing", None, "receipt names another system image"),
+        ("garbage", None, "receipt names another system image"),
+        # The receipt is right but partition 1 differs: cmp stops at the first difference.
+        ("same", L.SYSTEM_START, "does not carry this system image"),
+        ("same", L.SYSTEM_START + 4096, "does not carry this system image"),
+        ("same", L.SYSTEM_IMAGE_BYTES - 1, "does not carry this system image"),
+        # The same partition 1 bytes, a different MBR and more after 2 GiB: accepted.
+        ("same", None, ""),
+    ],
+)
+def test_the_gate_refuses_a_full_image_from_another_build(tmp_path, receipt, flip, message):
+    binding = _binding()
+    assert "cmp -s -i 1048576 -n $((2047 * 1048576))" in binding
+    assert (L.SYSTEM_START, L.SYSTEM_BYTES) == (1048576, 2047 * 1048576)
+    system, full = tmp_path / "system.img", tmp_path / "full.img"
+    for path, size in ((system, L.SYSTEM_IMAGE_BYTES), (full, L.SYSTEM_IMAGE_BYTES + L.MIB)):
+        with path.open("wb") as image:  # sparse: no real 2 GiB write
+            image.truncate(size)
+    with full.open("r+b") as image:
+        image.write(b"\x55" * 446)  # boot code and MBR differ outside partition 1
+    if flip is not None:
+        with full.open("r+b") as image:
+            image.seek(flip)
+            image.write(b"\x01")
+    system_sha = "ab" * 32  # the gate's own hash of the system image (QEMU_USB_SHA)
+    receipt_path = tmp_path / "full.img.json"
+    if receipt == "garbage":
+        receipt_path.write_text("{not json", encoding="utf-8")
+    elif receipt != "missing":
+        named = system_sha if receipt == "same" else "0" * 64
+        receipt_path.write_text(json.dumps({"system_image_sha256": named}), encoding="utf-8")
+    script = 'set -Eeuo pipefail\nUSB_IMAGE="$1"; USB_FULL_IMAGE="$2"; QEMU_USB_SHA="$3"\n' + binding + "echo BOUND\n"
+    result = subprocess.run(  # noqa: S603
+        ["/bin/bash", "-c", script, "bind", str(system), str(full), system_sha],
+        capture_output=True, text=True, check=False, timeout=60,
+    )
+    if not message:
+        assert result.returncode == 0 and "BOUND" in result.stdout, result.stderr
+        return
+    assert result.returncode == 2 and message in result.stderr and "BOUND" not in result.stdout
