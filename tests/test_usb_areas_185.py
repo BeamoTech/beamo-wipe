@@ -83,8 +83,15 @@ class Tools:
 
 def mountinfo_row(source: str, mountpoint: str, *, fstype: str = "ext4",
                   options: str = "rw,nosuid,nodev,noexec,noatime", dev: str = "8:2",
-                  mount_id: int = 40) -> str:
-    return f"{mount_id} 1 {dev} / {mountpoint} {options} shared:1 - {fstype} {source} rw,data=journal"
+                  mount_id: int = 40, super_options: str = "rw") -> str:
+    # As the kernel prints it: tune2fs -o journal_data made journal the file
+    # system's default, so the mount table shows no data= option at all.
+    return f"{mount_id} 1 {dev} / {mountpoint} {options} shared:1 - {fstype} {source} {super_options}"
+
+
+def journaled(_device: str) -> frozenset[str]:
+    """/proc/fs/ext4/<partition>/options of a data=journal mount."""
+    return frozenset({"rw", "data=journal", "barrier", "user_xattr"})
 
 
 def never(_path: str) -> bool:
@@ -106,12 +113,14 @@ def no_prepare(_mountpoint: Path) -> None:
 
 def mount(target, **kw):
     kw.setdefault("live", alive)
+    kw.setdefault("ext4_options", journaled)
     return A.mount(target, **kw)
 
 
 def recreate(*args, **kw):
     kw.setdefault("live", alive)
     kw.setdefault("prepare", no_prepare)
+    kw.setdefault("ext4_options", journaled)
     return A.recreate(*args, **kw)
 
 
@@ -234,6 +243,8 @@ def test_mount_uses_fixed_safe_options_and_verifies_the_result(tmp_path):
         lambda t: mountinfo_row(t.device, str(t.mountpoint), options="rw,nodev,noexec"),
         lambda t: mountinfo_row(t.device, str(t.mountpoint)) + "\n"
         + mountinfo_row("tmpfs", str(t.mountpoint), fstype="tmpfs", mount_id=41),
+        # The mount table shows a data= mode that differs from the default.
+        lambda t: mountinfo_row(t.device, str(t.mountpoint), super_options="rw,data=ordered"),
     ],
 )
 def test_an_unverified_mount_is_undone_and_refused(tmp_path, row):
@@ -249,6 +260,54 @@ def test_an_unverified_mount_is_undone_and_refused(tmp_path, row):
         mount(target, run=tools, mountinfo=lambda: table["text"], block=always)
     assert error.value.code == A.E_MOUNT_NOT_VERIFIED
     assert tools.calls[-1] == ["umount", "--", str(target.mountpoint)]
+
+
+@pytest.mark.parametrize(
+    ("options", "ok"),
+    [
+        (journaled, True),
+        (lambda device: frozenset({"rw", "data=ordered"}), False),
+        (lambda device: frozenset(), False),  # /proc unreadable: not proven
+    ],
+)
+def test_the_journal_mode_is_proven_from_the_kernel_not_the_mount_table(tmp_path, options, ok):
+    """A correct data=journal mount shows no data= in the mount table (it is the default)."""
+    target = _target(tmp_path)
+    table = {"text": ""}
+    asked = []
+
+    def after(argv):
+        if argv[0] == "mount":
+            table["text"] = mountinfo_row(target.device, str(target.mountpoint))
+        elif argv[0] == "umount":
+            table["text"] = ""
+
+    def ext4_options(device):
+        asked.append(device)
+        return options(device)
+
+    tools = Tools(after=after)
+    if ok:
+        assert mount(target, run=tools, mountinfo=lambda: table["text"], block=always,
+                     ext4_options=ext4_options) == target.mountpoint
+    else:
+        with pytest.raises(A.AreaError) as error:
+            mount(target, run=tools, mountinfo=lambda: table["text"], block=always,
+                  ext4_options=ext4_options)
+        assert error.value.code == A.E_MOUNT_NOT_VERIFIED
+        assert tools.calls[-1] == ["umount", "--", str(target.mountpoint)]
+    assert asked == ["/dev/sda2"]
+
+
+def test_ext4_options_are_read_from_the_kernel_list(tmp_path):
+    proc = tmp_path / "ext4"
+    (proc / "sda2").mkdir(parents=True)
+    # The kernel's format: one option per line, the data= mode always present.
+    (proc / "sda2" / "options").write_text("rw\nbsddf\nbarrier\ndata=journal\ncommit=5\n", encoding="ascii")
+    assert "data=journal" in A.read_ext4_options("/dev/sda2", proc_root=proc)
+    assert A.read_ext4_options("/dev/sda3", proc_root=proc) == frozenset()
+    for bad in ("/dev/../sda2", "sda2", "/dev/sda2/../x", ""):
+        assert A.read_ext4_options(bad, proc_root=proc) == frozenset()
 
 
 def test_mount_refuses_a_non_block_device_or_a_busy_area(tmp_path):
@@ -350,43 +409,100 @@ def test_recreate_of_an_intact_looking_area_needs_a_failed_check():
         recreate(full(), BOOT, A.CACHE, consent(A.CACHE), run=tools, mountinfo=lambda: "", block=always)
     assert error.value.code == A.E_AREA_HEALTHY
     assert tools.calls == [["e2fsck", "-f", "-n", "--", "/dev/sda3"]]
-    corrupt = Tools({"e2fsck": 4})
+    corrupt = Tools({"e2fsck": 4, "mount": 32})
     with pytest.raises(A.AreaError) as error:
-        # The check fails, the journal-replay mount cannot be verified, mkfs runs,
-        # and the final verification also fails here.
+        # The check fails, the area refuses to mount for the journal replay, mkfs
+        # runs, and the final verification also fails here.
         recreate(full(), BOOT, A.CACHE, consent(A.CACHE), run=corrupt, mountinfo=lambda: "", block=always)
     assert error.value.code == A.E_RECREATE_NOT_VERIFIED
-    assert [call[0] for call in corrupt.calls] == ["e2fsck", "mount", "umount", "mkfs.ext4", "tune2fs", "e2fsck"]
-    assert corrupt.calls[3] == A.mkfs_argv(A.CACHE, "/dev/sda3")
+    assert [call[0] for call in corrupt.calls] == ["e2fsck", "mount", "mkfs.ext4", "tune2fs", "e2fsck"]
+    assert corrupt.calls[2] == A.mkfs_argv(A.CACHE, "/dev/sda3")
 
 
-def test_an_unreplayed_journal_is_not_damage(tmp_path):
-    """e2fsck -n skips journal recovery; one verified mount replays it first."""
-    table = {"text": "", "replayed": False}
-    mountpoint = tmp_path / "cache"
+def _replay_tools(mountpoint: Path, *, clean_after_replay: bool):
+    """Fake tools: e2fsck -n fails until a mount has replayed the journal."""
+    table = {"text": "", "replayed": False, "formatted": False}
+    calls: list[list[str]] = []
 
-    def tool(argv):
+    def run(argv):
+        argv = list(argv)
+        calls.append(argv)
+        if argv[0] == "mkfs.ext4":
+            table["formatted"] = True
         if argv[0] == "mount":
-            table["text"] = mountinfo_row("/dev/sda3", str(mountpoint), dev="8:3")
+            options = argv[argv.index("-o") + 1]
+            table["text"] = mountinfo_row("/dev/sda3", str(mountpoint), dev="8:3",
+                                          options=f"{options.split(',')[0]},nosuid,nodev,noexec,noatime",
+                                          super_options=options.split(",")[0])
             table["replayed"] = True
         elif argv[0] == "umount":
             table["text"] = ""
         if argv[0] == "e2fsck":
-            return 0 if table["replayed"] else 4  # clean once the kernel replayed the journal
+            return 0 if table["formatted"] or (table["replayed"] and clean_after_replay) else 4
         return 0
 
-    calls = []
+    return table, calls, run
 
-    def run(argv):
-        calls.append(list(argv))
-        return tool(list(argv))
 
+def test_an_unreplayed_journal_is_not_damage(tmp_path, monkeypatch):
+    """e2fsck -n skips journal recovery; one verified read-only mount replays it first."""
+    table, calls, run = _replay_tools(tmp_path / "cache", clean_after_replay=True)
+    cleaned = []
+    monkeypatch.setattr(A, "clean_temporary", lambda *a, **k: cleaned.append(a) or 0)
     with pytest.raises(A.AreaError) as error:
         recreate(full(), BOOT, A.CACHE, consent(A.CACHE), run=run, mountinfo=lambda: table["text"],
                  block=always, mount_root=tmp_path)
     assert error.value.code == A.E_AREA_HEALTHY
     assert [call[0] for call in calls] == ["e2fsck", "mount", "umount", "e2fsck"]
+    # Read-only: the kernel still replays the journal, and nothing else is written.
+    assert calls[1][:5] == ["mount", "-t", "ext4", "-o", "ro,nosuid,nodev,noexec,noatime,data=journal"]
+    assert cleaned == []
     assert not any(call[0] == "mkfs.ext4" for call in calls)
+
+
+def test_a_replay_mount_that_is_not_read_only_is_refused(tmp_path):
+    table = {"text": ""}
+    tools = Tools({"e2fsck": 4}, after=lambda argv: table.update(
+        text=mountinfo_row("/dev/sda3", str(tmp_path / "cache"), dev="8:3")) if argv[0] == "mount" else None)
+    with pytest.raises(A.AreaError) as error:
+        recreate(full(), BOOT, A.CACHE, consent(A.CACHE), run=tools, mountinfo=lambda: table["text"],
+                 block=always, mount_root=tmp_path)
+    assert error.value.code == A.E_MOUNT_NOT_VERIFIED
+    assert not any(call[0] == "mkfs.ext4" for call in tools.calls)
+
+
+def test_a_replay_still_failing_its_check_allows_the_re_create(tmp_path):
+    table, calls, run = _replay_tools(tmp_path / "cache", clean_after_replay=False)
+    assert recreate(full(), BOOT, A.CACHE, consent(A.CACHE), run=run, mountinfo=lambda: table["text"],
+                    block=always, mount_root=tmp_path) == "/dev/sda3"
+    assert [call[0] for call in calls] == [
+        "e2fsck", "mount", "umount", "e2fsck", "mkfs.ext4", "tune2fs", "e2fsck"]
+
+
+def _unsafe(_mountpoint: Path) -> None:
+    raise A.AreaError(A.E_UNSAFE_MOUNTPOINT)
+
+
+@pytest.mark.parametrize(
+    ("kw", "code"),
+    [
+        # Something else sits on the mountpoint: says nothing about the area.
+        ({"mountinfo": lambda: mountinfo_row("tmpfs", str(A.MOUNT_ROOT / "cache"), fstype="tmpfs")},
+         A.E_ALREADY_MOUNTED),
+        ({"prepare": _unsafe}, A.E_UNSAFE_MOUNTPOINT),
+        # The replay mount succeeded but cannot be proven: stop, never format.
+        ({"ext4_options": lambda device: frozenset()}, A.E_MOUNT_NOT_VERIFIED),
+        # The device changed between the first check and the replay mount.
+        ({"live": (lambda answers: lambda target: next(answers))(iter([True, False]))}, A.E_DEVICE_CHANGED),
+    ],
+)
+def test_only_a_refused_replay_mount_counts_as_a_failed_area(kw, code):
+    tools = Tools({"e2fsck": 4})
+    kw.setdefault("mountinfo", lambda: "")
+    with pytest.raises(A.AreaError) as error:
+        recreate(full(), BOOT, A.CACHE, consent(A.CACHE), run=tools, block=always, **kw)
+    assert error.value.code == code
+    assert not any(call[0] == "mkfs.ext4" for call in tools.calls)
 
 
 def test_recreate_consent_is_bound_to_the_disk_signature():
@@ -658,9 +774,9 @@ def test_io_requires_the_verified_mount(tmp_path):
     dev = _table().split()[2]
     for row in (
         # A bind mount of a directory inside the partition, not its root.
-        f"40 1 {dev} /sub {target.mountpoint} rw,nosuid,nodev,noexec,noatime shared:1 - ext4 /dev/sda2 rw,data=journal",
-        # Without data=journal.
-        f"40 1 {dev} / {target.mountpoint} rw,nosuid,nodev,noexec,noatime shared:1 - ext4 /dev/sda2 rw",
+        f"40 1 {dev} /sub {target.mountpoint} rw,nosuid,nodev,noexec,noatime shared:1 - ext4 /dev/sda2 rw",
+        # Another data= mode than journal.
+        f"40 1 {dev} / {target.mountpoint} rw,nosuid,nodev,noexec,noatime shared:1 - ext4 /dev/sda2 rw,data=ordered",
     ):
         with pytest.raises(A.AreaError) as error:
             A.write_file(target, "x", b"x", mountinfo=lambda row=row: row)

@@ -16,8 +16,13 @@ those two file systems (amended L3):
   with.
 - Mounts go to /run/beamo/<area>, with nosuid, nodev, noexec, noatime and
   data=journal. Each mount is verified in the mount table (source, root,
-  ext4 and every option) before use, and every file access goes through a
-  directory descriptor whose device must match that mount.
+  ext4 and every safety option) before use, and every file access goes
+  through a directory descriptor whose device must match that mount. The
+  mount table omits a data= mode equal to the file system's own default
+  (tune2fs -o journal_data makes journal the default here), so the journal
+  mode is proven from the kernel's full option list for that file system,
+  /proc/fs/ext4/<partition>/options, right after mounting. ext4 cannot
+  change the data mode on a remount, so that proof holds for the mount.
 - Files are written whole: a randomly named private temporary file, fsync,
   atomic rename, then a directory fsync. Leftover temporary files from a
   power cut are removed after each mount. Names are plain file names, links
@@ -25,10 +30,14 @@ those two file systems (amended L3):
   reserve of free space is refused.
 - D185-4: when an area fails its check, the ext4 file system inside that
   one partition may be re-created, only with the owner's consent from a
-  clear prompt, bound to this area and this boot disk's signature. The
-  partition must still be that disk's own partition in its place. A failed
-  check first gets one journal replay (a verified mount and unmount), so an
-  unclean unplug is never mistaken for damage. The partition table,
+  clear prompt, bound to this area, this boot disk path and its disk
+  signature. The signature comes from the system image, so every stick of
+  one release shares it: it keeps a consent from applying to a non-Beamo
+  disk, while the live checks and the failed check below decide whether
+  the stick present now may be formatted. The partition must still be that
+  disk's own partition in its place. A failed check first gets one journal
+  replay (a verified read-only mount and unmount), so an unclean unplug is
+  never mistaken for damage. The partition table,
   partition 1 and the other area are never touched.
 - If anything is missing, full or wrong, the caller loses the area and
   carries on without it. Nothing ever falls back to another disk (L3, §5.7).
@@ -65,6 +74,7 @@ _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 # starts with "." or ends with ".tmp", so the two can never collide.
 _TEMPORARY_RE = re.compile(r"\.[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.[0-9a-f]{16}\.tmp")
 SYS_BLOCK = Path("/sys/class/block")
+PROC_EXT4 = Path("/proc/fs/ext4")
 _TOOL_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "MKE2FS_CONFIG": "/dev/null"}
 _TOOL_TIMEOUT_SECONDS = 900
 
@@ -121,9 +131,12 @@ class RecreateConsent:
     """The owner's answer to the D185-4 prompt, for one area of one boot disk.
 
     Only the UI creates this, after showing what will be lost. It names the
-    area, the boot disk and that disk's MBR signature (``Areas.signature``),
-    so a consent can never apply to another target, even one that later
-    takes the same device name.
+    area, the boot disk path and that disk's MBR signature
+    (``Areas.signature``), so it never applies to another area, another
+    boot path or a disk with another partition table. The signature is the
+    system image's, shared by every stick of one release, so it cannot tell
+    two such sticks apart: recreate() still re-checks the device live and
+    formats only an area that fails its check.
     """
 
     area: str
@@ -166,6 +179,23 @@ def read_mountinfo(path: str = "/proc/self/mountinfo") -> str:
             return stream.read(4 * L.MIB)
     except (OSError, UnicodeError):
         return ""
+
+
+def read_ext4_options(device: str, *, proc_root: Path = PROC_EXT4) -> frozenset[str]:
+    """Every option of the mounted ext4 file system on ``device``, defaults included.
+
+    /proc/fs/ext4/<name>/options lists them one per line, the data= mode
+    always among them, unlike the mount table. Empty when unreadable.
+    """
+    name = device[len("/dev/"):] if device.startswith("/dev/") else ""
+    if not L._KERNEL_NAME.fullmatch(name):
+        return frozenset()
+    try:
+        with open(proc_root / name / "options", encoding="ascii", errors="strict") as stream:
+            text = stream.read(64 * 1024)
+    except (OSError, UnicodeError):
+        return frozenset()
+    return frozenset(text.replace(",", "\n").split())
 
 
 def _unescape(value: str) -> str:
@@ -332,24 +362,27 @@ def _prepare_mountpoint(mountpoint: Path) -> None:
 
 
 def _verified(entry: Optional[MountEntry], target: Area) -> bool:
-    """The whole file system of exactly this device, with every promised option."""
+    """The whole file system of exactly this device, with every safety option.
+
+    The mount table shows a data= mode only when it differs from the file
+    system's default, so any data= mode other than journal is refused here,
+    and mount() proves data=journal itself from the kernel's full list.
+    """
     return (
         entry is not None
         and entry.source == target.device
         and entry.root == "/"  # not a bind mount of a directory inside it
         and entry.fstype == "ext4"
         and set(MOUNT_FLAGS) <= entry.options
-        and MOUNT_DATA in entry.options
+        and not any(option.startswith("data=") and option != MOUNT_DATA for option in entry.options)
     )
 
 
-def mount(
-    target: Area, *, run: Runner = run_tool, mountinfo: Callable[[], str] = read_mountinfo,
-    block: Callable[[str], bool] = is_block_device,
-    prepare: Callable[[Path], None] = _prepare_mountpoint,
-    live: Callable[[Area], bool] = live_partition_ok,
-) -> Path:
-    """Mount one area and prove the mount before anyone writes to it."""
+def _mount(
+    target: Area, *, run: Runner, mountinfo: Callable[[], str], block: Callable[[str], bool],
+    prepare: Callable[[Path], None], live: Callable[[Area], bool],
+    ext4_options: Callable[[str], frozenset[str]], read_only: bool,
+) -> None:
     if not block(target.device):
         raise AreaError(E_NOT_BLOCK_DEVICE)
     if not live(target):
@@ -358,13 +391,30 @@ def mount(
     if _device_mounted(target.device, entries) or _mounted_at(target.mountpoint, entries):
         raise AreaError(E_ALREADY_MOUNTED)
     prepare(target.mountpoint)
-    options = ",".join((*MOUNT_FLAGS, MOUNT_DATA))
+    options = ",".join((*(("ro",) if read_only else ()), *MOUNT_FLAGS, MOUNT_DATA))
     argv = ["mount", "-t", "ext4", "-o", options, "--", target.device, str(target.mountpoint)]
     if run(argv) != 0:
         raise AreaError(E_MOUNT_FAILED)
-    if not _verified(_mounted_at(target.mountpoint, parse_mountinfo(mountinfo())), target):
+    entry = _mounted_at(target.mountpoint, parse_mountinfo(mountinfo()))
+    if (
+        not _verified(entry, target)
+        or (read_only and entry is not None and "ro" not in entry.options)
+        or MOUNT_DATA not in ext4_options(target.device)
+    ):
         run(["umount", "--", str(target.mountpoint)])
         raise AreaError(E_MOUNT_NOT_VERIFIED)
+
+
+def mount(
+    target: Area, *, run: Runner = run_tool, mountinfo: Callable[[], str] = read_mountinfo,
+    block: Callable[[str], bool] = is_block_device,
+    prepare: Callable[[Path], None] = _prepare_mountpoint,
+    live: Callable[[Area], bool] = live_partition_ok,
+    ext4_options: Callable[[str], frozenset[str]] = read_ext4_options,
+) -> Path:
+    """Mount one area and prove the mount before anyone writes to it."""
+    _mount(target, run=run, mountinfo=mountinfo, block=block, prepare=prepare, live=live,
+           ext4_options=ext4_options, read_only=False)
     try:
         clean_temporary(target, mountinfo=mountinfo)
     except AreaError:
@@ -402,17 +452,24 @@ def mkfs_argv(name: str, device: str) -> List[str]:
 def _healthy_after_replay(
     target: Area, *, run: Runner, mountinfo: Callable[[], str], block: Callable[[str], bool],
     prepare: Callable[[Path], None], live: Callable[[Area], bool],
+    ext4_options: Callable[[str], frozenset[str]],
 ) -> bool:
     """A failed e2fsck -n may only mean an unreplayed journal (an unclean unplug).
 
     e2fsck -n never replays the journal, so first let the kernel do it with one
-    verified mount and unmount of this area, then check again. If the area
-    will not mount, it stays failed.
+    verified read-only mount and unmount of this area (ext4 replays the
+    journal even on a read-only mount), then check again. Nothing else is
+    written. Only a refused mount leaves the area failed; any other problem
+    (a busy or unsafe mountpoint, a mount that cannot be verified, a changed
+    device) stops the re-create instead.
     """
     try:
-        mount(target, run=run, mountinfo=mountinfo, block=block, prepare=prepare, live=live)
-    except AreaError:
-        return False
+        _mount(target, run=run, mountinfo=mountinfo, block=block, prepare=prepare, live=live,
+               ext4_options=ext4_options, read_only=True)
+    except AreaError as exc:
+        if exc.code == E_MOUNT_FAILED:
+            return False
+        raise
     unmount(target, run=run, mountinfo=mountinfo)
     return check(target, run=run, mountinfo=mountinfo, block=block)
 
@@ -424,18 +481,21 @@ def recreate(
     block: Callable[[str], bool] = is_block_device,
     prepare: Callable[[Path], None] = _prepare_mountpoint,
     live: Callable[[Area], bool] = live_partition_ok,
+    ext4_options: Callable[[str], frozenset[str]] = read_ext4_options,
     mount_root: Path = MOUNT_ROOT,
 ) -> str:
     """D185-4: re-create the file system inside one failed area. Returns its device.
 
     Allowed only when, on the identified boot disk:
-    - the owner consented for exactly this area, boot disk and disk signature;
+    - the owner consented for exactly this area, boot disk path and disk
+      signature (shared by every stick of one release, see RecreateConsent);
     - the partition is still that disk's own partition in its place, next to
       the intact system partition (usb_layout.area_partition);
     - the device is, right now, that partition of that disk (live_partition_ok),
       checked again immediately before mkfs;
     - the area failed its check: either usb_layout reports it damaged, or its
-      file system fails e2fsck -n even after one journal replay;
+      file system fails e2fsck -n and either refuses to mount or still fails
+      after one read-only journal replay;
     - nothing on that partition is mounted.
     """
     if name not in SPECS:
@@ -461,7 +521,8 @@ def recreate(
         pass  # the file system or label is gone; the partition shape is intact
     elif resolved.layout in (L.LAYOUT_FULL, L.LAYOUT_DAMAGED):
         if check(target, run=run, mountinfo=mountinfo, block=block) or _healthy_after_replay(
-                target, run=run, mountinfo=mountinfo, block=block, prepare=prepare, live=live):
+                target, run=run, mountinfo=mountinfo, block=block, prepare=prepare, live=live,
+                ext4_options=ext4_options):
             raise AreaError(E_AREA_HEALTHY)
     else:
         raise AreaError(E_RECREATE_NOT_ALLOWED)
