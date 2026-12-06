@@ -22,6 +22,34 @@ run_logged() {
   return "$rc"
 }
 
+# Name resolution (Notion Refs 186/187). Installing systemd-resolved
+# (package-lists/beamo.list.chroot) points /etc/resolv.conf at resolved's
+# stub and keeps the file it replaced as /etc/.resolv.conf.systemd-resolved.bak
+# (its postinst). resolved never runs in this build chroot, so every download
+# below would fail to resolve a name.
+RESOLVED_STUB=../run/systemd/resolve/stub-resolv.conf
+# Give this hook back live-build's copy of the build host's resolver ($1: /etc).
+build_resolver() {
+  if [ "$(readlink "$1/resolv.conf" 2>/dev/null || true)" = "$RESOLVED_STUB" ]; then
+    if [ ! -f "$1/.resolv.conf.systemd-resolved.bak" ]; then
+      echo "ERROR: systemd-resolved replaced /etc/resolv.conf and kept no build resolver" >&2
+      return 1
+    fi
+    rm -f -- "$1/resolv.conf"
+    mv -- "$1/.resolv.conf.systemd-resolved.bak" "$1/resolv.conf"
+  fi
+}
+# The image uses Debian's systemd-resolved layout: /etc/resolv.conf is
+# resolved's stub, which exists only while an install journey runs resolved,
+# so no name resolves at boot. After the hooks, live-build (1:20230502,
+# chroot_resolv remove) moves /etc/resolv.conf.orig over the build resolver
+# and keeps a symlink a symlink. The build host's resolver never ships.
+shipped_resolver() {
+  rm -f -- "$1/.resolv.conf.systemd-resolved.bak" "$1/resolv.conf.orig"
+  ln -s -- "$RESOLVED_STUB" "$1/resolv.conf.orig"
+}
+build_resolver /etc
+
 run_logged "$WORKDIR/apt-update.log" apt-get update -o Acquire::Retries=3 || {
   echo "Next: check mirror https://deb.debian.org and retry the build." >&2
   exit 1
@@ -348,10 +376,14 @@ find /usr/lib/beamo-wipe /usr/share/beamo-wipe /usr/share/doc/beamo-wipe \
 find /usr/lib/beamo-wipe /usr/share/beamo-wipe /usr/share/doc/beamo-wipe \
   -type f -exec chmod 0644 {} +
 chmod 0755 /usr/lib/beamo-wipe/nwipe /usr/local/bin/beamo-wipe \
-  /usr/local/sbin/beamo-wipe-kiosk /usr/local/sbin/beamo-wipe-clock-floor
+  /usr/local/sbin/beamo-wipe-kiosk /usr/local/sbin/beamo-wipe-clock-floor \
+  /usr/lib/beamo-wipe/net/network-state
 if find /usr/lib/beamo-wipe /usr/local/bin/beamo-wipe \
   /usr/local/sbin/beamo-wipe-kiosk /usr/share/beamo-wipe \
   \( ! -user root -o ! -group root -o -perm /022 \) -print | grep -q .; then
   echo "ERROR: writable or non-root-owned boot asset" >&2
   exit 1
 fi
+
+# Last: nothing after this downloads anything (see build_resolver above).
+shipped_resolver /etc

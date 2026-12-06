@@ -549,6 +549,24 @@ for radio in firmware-libertas firmware-linux-nonfree firmware-linux bluez \
     exit 2
   fi
 done
+# Refs 186/187: /etc/resolv.conf is systemd-resolved's stub, so no name
+# resolves until an install journey starts resolved, and the build host's
+# resolver never ships.
+resolv_target="$(readlink "$SQUASH_MOUNT/etc/resolv.conf" || true)"
+if [[ "$resolv_target" != ../run/systemd/resolve/stub-resolv.conf ]]; then
+  echo "ISO /etc/resolv.conf is not systemd-resolved's stub: ${resolv_target:-not a symlink}" >&2
+  exit 2
+fi
+for leftover in .resolv.conf.systemd-resolved.bak resolv.conf.orig; do
+  if [[ -e "$SQUASH_MOUNT/etc/$leftover" || -L "$SQUASH_MOUNT/etc/$leftover" ]]; then
+    echo "build resolver left in ISO: /etc/$leftover" >&2
+    exit 2
+  fi
+done
+if [[ ! -x "$SQUASH_MOUNT/usr/lib/beamo-wipe/net/network-state" ]]; then
+  echo "ISO network-state is not executable; the boot network check cannot run" >&2
+  exit 2
+fi
 # The kernel is Debian 12's LTS-maintained 6.12 from bookworm-security, never
 # the stalled bookworm-backports build (~bpo) or a second kernel: the debsecan
 # gate below can then see every kernel fix Debian has published for it.

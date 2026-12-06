@@ -382,3 +382,92 @@ def test_qemu_gate_requires_firewall_and_network_off(tmp_path):
 def test_qemu_boot_probe_checks_the_network_state():
     probe = QEMU.read_text(encoding="utf-8").split("\nboot_probe() {", 1)[1].split("\n}\n", 1)[0]
     assert 'require_network_off_marker "$label"' in probe
+
+
+STUB = "../run/systemd/resolve/stub-resolv.conf"
+
+
+def _resolver_functions() -> str:
+    hook = HOOK.read_text(encoding="utf-8")
+    start = hook.index("RESOLVED_STUB=")
+    end = hook.index("\n}\n", hook.index("shipped_resolver() {")) + 3
+    return hook[start:end]
+
+
+def _resolver(etc: Path, step: str) -> subprocess.CompletedProcess[str]:
+    script = "set -eu\n" + _resolver_functions() + f'{step} "$1"\n'
+    return subprocess.run(["/bin/sh", "-c", script, "resolver", str(etc)],  # noqa: S603
+                          capture_output=True, text=True, check=False)
+
+
+@pytest.mark.skipif(not Path("/bin/sh").exists() or os.name == "nt", reason="needs sh and symlinks")
+def test_the_build_resolves_names_and_the_image_ships_resolveds_stub(tmp_path):
+    etc = tmp_path / "etc"
+    etc.mkdir()
+    # live-build (chroot_resolv install): debootstrap's file is kept, emptied,
+    # as resolv.conf.orig; the build host's resolver is copied in.
+    (etc / "resolv.conf.orig").write_text("", encoding="ascii")
+    (etc / "resolv.conf").write_text("nameserver 192.0.2.53\n", encoding="ascii")
+    # systemd-resolved's postinst on a first install.
+    (etc / "resolv.conf").rename(etc / ".resolv.conf.systemd-resolved.bak")
+    (etc / "resolv.conf").symlink_to(STUB)
+
+    assert _resolver(etc, "build_resolver").returncode == 0
+    assert not (etc / "resolv.conf").is_symlink()
+    assert (etc / "resolv.conf").read_text(encoding="ascii") == "nameserver 192.0.2.53\n"
+    assert not (etc / ".resolv.conf.systemd-resolved.bak").exists()
+
+    assert _resolver(etc, "shipped_resolver").returncode == 0
+    # live-build (chroot_resolv remove) moves resolv.conf.orig over the build
+    # resolver; mv keeps a symlink a symlink.
+    (etc / "resolv.conf.orig").replace(etc / "resolv.conf")
+    assert os.readlink(etc / "resolv.conf") == STUB
+    assert sorted(path.name for path in etc.iterdir()) == ["resolv.conf"]
+
+
+@pytest.mark.skipif(not Path("/bin/sh").exists() or os.name == "nt", reason="needs sh and symlinks")
+def test_the_build_stops_when_no_build_resolver_was_kept(tmp_path):
+    etc = tmp_path / "etc"
+    etc.mkdir()
+    (etc / "resolv.conf").symlink_to(STUB)
+    result = _resolver(etc, "build_resolver")
+    assert result.returncode != 0 and "kept no build resolver" in result.stderr
+    assert os.readlink(etc / "resolv.conf") == STUB
+
+
+@pytest.mark.skipif(not Path("/bin/sh").exists(), reason="needs sh")
+def test_the_build_resolver_is_untouched_without_systemd_resolved(tmp_path):
+    etc = tmp_path / "etc"
+    etc.mkdir()
+    (etc / "resolv.conf").write_text("nameserver 192.0.2.53\n", encoding="ascii")
+    assert _resolver(etc, "build_resolver").returncode == 0
+    assert (etc / "resolv.conf").read_text(encoding="ascii") == "nameserver 192.0.2.53\n"
+
+
+def test_the_hook_downloads_only_with_the_build_resolver():
+    lines = [line.strip() for line in HOOK.read_text(encoding="utf-8").splitlines()]
+    commands = [line for line in lines if line and not line.startswith("#")]
+    downloads = [i for i, line in enumerate(commands) if "apt-get" in line or "git clone" in line]
+    assert commands.index("build_resolver /etc") < downloads[0]
+    # The image's resolver is set last, after every download.
+    assert commands[-1] == "shipped_resolver /etc"
+    assert commands.count("build_resolver /etc") == commands.count("shipped_resolver /etc") == 1
+
+
+def test_qemu_gate_checks_the_shipped_resolver_and_network_state():
+    source = QEMU.read_text(encoding="utf-8")
+    assert 'readlink "$SQUASH_MOUNT/etc/resolv.conf"' in source
+    assert f"!= {STUB} ]]" in source
+    assert "for leftover in .resolv.conf.systemd-resolved.bak resolv.conf.orig; do" in source
+    assert '! -x "$SQUASH_MOUNT/usr/lib/beamo-wipe/net/network-state"' in source
+
+
+def test_the_boot_network_check_stays_executable():
+    hook = HOOK.read_text(encoding="utf-8")
+    # The hook makes every file under /usr/lib/beamo-wipe 0644, then marks
+    # what runs as 0755. The kiosk runs network-state directly.
+    assert "/usr/lib/beamo-wipe/net/network-state" in KIOSK.read_text(encoding="utf-8")
+    commands = hook.replace("\\\n", " ").splitlines()
+    executable = [word for line in commands if line.startswith("chmod 0755 ") for word in line.split()]
+    assert "/usr/lib/beamo-wipe/net/network-state" in executable
+    assert hook.rindex("-type f -exec chmod 0644 {} +") < hook.rindex("/usr/lib/beamo-wipe/net/network-state")
