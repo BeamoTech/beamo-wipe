@@ -467,12 +467,63 @@ def test_recreate_of_an_intact_looking_area_needs_a_failed_check(damage):
     assert tools.calls == [["e2fsck", "-f", "-n", "--", "/dev/sda3"]]
     corrupt = Tools({"e2fsck": damage, "mount": 32})
     with pytest.raises(A.AreaError) as error:
-        # The check fails, the area refuses to mount for the journal replay, mkfs
-        # runs, and the final verification also fails here.
+        # The check fails, the area refuses to mount for the journal replay, the
+        # check fails again, mkfs runs, and the final verification also fails here.
         recreate(full(), BOOT, A.CACHE, consent(A.CACHE), run=corrupt, mountinfo=lambda: "", block=always)
     assert error.value.code == A.E_RECREATE_NOT_VERIFIED
-    assert [call[0] for call in corrupt.calls] == ["e2fsck", "mount", "mkfs.ext4", "tune2fs", "e2fsck"]
-    assert corrupt.calls[2] == A.mkfs_argv(A.CACHE, "/dev/sda3")
+    assert [call[0] for call in corrupt.calls] == ["e2fsck", "mount", "e2fsck", "mkfs.ext4", "tune2fs", "e2fsck"]
+    assert corrupt.calls[3] == A.mkfs_argv(A.CACHE, "/dev/sda3")
+
+
+def test_a_refused_replay_mount_that_still_replayed_the_journal_is_not_damage():
+    """util-linux 2.39+ may roll back a mount (exit 32) after ext4 replayed the journal."""
+    answers = iter([4, 0])  # failed before the replay attempt, clean after it
+    tools = Tools({"mount": 32})
+
+    def run(argv):
+        code = tools(argv)
+        return next(answers) if list(argv)[0] == "e2fsck" else code
+
+    with pytest.raises(A.AreaError) as error:
+        recreate(full(), BOOT, A.CACHE, consent(A.CACHE), run=run, mountinfo=lambda: "", block=always)
+    assert error.value.code == A.E_AREA_HEALTHY
+    assert [call[0] for call in tools.calls] == ["e2fsck", "mount", "e2fsck"]
+
+
+def test_a_cleanup_umount_that_fails_still_never_formats(tmp_path):
+    table = {"text": ""}
+    tools = Tools({"e2fsck": 4, "mount": 32, "umount": 32}, after=lambda argv: table.update(
+        text=mountinfo_row("/dev/sda3", str(tmp_path / "cache"), dev="8:3")) if argv[0] == "mount" else None)
+    with pytest.raises(A.AreaError) as error:
+        recreate(full(), BOOT, A.CACHE, consent(A.CACHE), run=tools, mountinfo=lambda: table["text"],
+                 block=always, mount_root=tmp_path)
+    assert error.value.code == A.E_MOUNT_ERROR
+    assert [call[0] for call in tools.calls] == ["e2fsck", "mount", "umount"]
+    # The area is still mounted, so a retry stops before anything is checked or written.
+    with pytest.raises(A.AreaError) as error:
+        recreate(full(), BOOT, A.CACHE, consent(A.CACHE), run=tools, mountinfo=lambda: table["text"],
+                 block=always, mount_root=tmp_path)
+    assert error.value.code == A.E_ALREADY_MOUNTED
+
+
+def test_an_unreadable_mount_table_never_reads_as_nothing_mounted(tmp_path):
+    with pytest.raises(A.AreaError) as error:
+        A.read_mountinfo(str(tmp_path / "absent"))
+    assert error.value.code == A.E_MOUNT_TABLE_UNREADABLE
+    empty = tmp_path / "empty"
+    empty.write_bytes(b"")
+    with pytest.raises(A.AreaError):
+        A.read_mountinfo(str(empty))
+    huge = tmp_path / "huge"
+    huge.write_bytes(b"x" * (4 * L.MIB + 1))
+    with pytest.raises(A.AreaError):
+        A.read_mountinfo(str(huge))
+    # A mountpoint with bytes that are not UTF-8 never hides the other rows.
+    table = tmp_path / "mountinfo"
+    table.write_bytes(b"30 1 8:1 / /media/caf\xe9 rw - vfat /dev/sdb1 rw\n"
+                      + mountinfo_row("/dev/sda3", "/run/beamo/cache", dev="8:3").encode() + b"\n")
+    entries = A.parse_mountinfo(A.read_mountinfo(str(table)))
+    assert A._device_mounted("/dev/sda3", entries) and A._device_mounted("/dev/sdb1", entries)
 
 
 def _replay_tools(mountpoint: Path, *, clean_after_replay: bool, second_check: int = 4):

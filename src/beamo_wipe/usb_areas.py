@@ -103,6 +103,7 @@ E_UNSAFE_MOUNTPOINT = "unsafe_mountpoint"
 E_MOUNT_FAILED = "mount_failed"
 E_MOUNT_ERROR = "mount_error"
 E_CHECK_NOT_RUN = "check_not_run"
+E_MOUNT_TABLE_UNREADABLE = "mount_table_unreadable"
 E_MOUNT_NOT_VERIFIED = "mount_not_verified"
 E_NOT_MOUNTED = "not_mounted"
 E_UNEXPECTED_MOUNT = "unexpected_mount"
@@ -186,12 +187,24 @@ def is_block_device(path: str) -> bool:
         return False
 
 
+_MOUNTINFO_LIMIT = 4 * L.MIB
+
+
 def read_mountinfo(path: str = "/proc/self/mountinfo") -> str:
+    """The whole mount table, or AreaError(mount_table_unreadable).
+
+    An empty or cut-off table would read as "nothing is mounted", so every
+    failure raises instead. Bytes that are not UTF-8 never fail the read: they
+    are kept as surrogates and simply never equal a /dev/ path.
+    """
     try:
-        with open(path, encoding="utf-8", errors="strict") as stream:
-            return stream.read(4 * L.MIB)
-    except (OSError, UnicodeError):
-        return ""
+        with open(path, encoding="utf-8", errors="surrogateescape") as stream:
+            text = stream.read(_MOUNTINFO_LIMIT + 1)
+    except OSError as exc:
+        raise AreaError(E_MOUNT_TABLE_UNREADABLE) from exc
+    if not text.strip() or len(text) > _MOUNTINFO_LIMIT:
+        raise AreaError(E_MOUNT_TABLE_UNREADABLE)  # never empty: / is always mounted
+    return text
 
 
 def read_ext4_options(device: str, *, proc_root: Path = PROC_EXT4) -> frozenset[str]:
@@ -496,19 +509,23 @@ def _healthy_after_replay(
     verified read-only mount and unmount of this area (ext4 replays the
     journal even on a read-only mount), then check again. No file is written;
     the kernel itself writes only its journal recovery, orphan clean-up and
-    superblock. Only a mount that ext4 refused (mount exit 32) leaves the
-    area failed; any other problem (a busy or unsafe mountpoint, a mount
+    superblock. Any other problem (a busy or unsafe mountpoint, a mount
     error, a mount that cannot be verified, a changed device) stops the
     re-create instead.
+
+    A refused mount (exit 32, nothing left mounted) is not proof by itself:
+    util-linux 2.39+ mounts in steps and rolls back a later failed step,
+    after ext4 has already replayed the journal. So the area is checked
+    again either way, and it counts as failed only if it still fails.
     """
     try:
         _mount(target, run=run, mountinfo=mountinfo, block=block, prepare=prepare, live=live,
                ext4_options=ext4_options, read_only=True)
     except AreaError as exc:
-        if exc.code == E_MOUNT_FAILED:
-            return False
-        raise
-    unmount(target, run=run, mountinfo=mountinfo)
+        if exc.code != E_MOUNT_FAILED:
+            raise
+    else:
+        unmount(target, run=run, mountinfo=mountinfo)
     return check(target, run=run, mountinfo=mountinfo, block=block)
 
 
@@ -532,8 +549,8 @@ def recreate(
     - the device is, right now, that partition of that disk (live_partition_ok),
       checked again immediately before mkfs;
     - the area failed its check: either usb_layout reports it damaged, or its
-      file system fails e2fsck -n and either refuses to mount or still fails
-      after one read-only journal replay;
+      file system fails e2fsck -n, and fails it again after one read-only
+      journal-replay mount (also when ext4 refused that mount);
     - nothing on that partition is mounted.
     """
     if name not in SPECS:
