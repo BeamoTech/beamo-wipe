@@ -4,6 +4,9 @@
 > 2026-12-04 under the owner's delegation; see
 > [refs-184-198-decisions.md](refs-184-198-decisions.md). Where that record differs
 > from a recommendation below, that record wins. Build status is tracked there.
+> Part 1 is built: the catalog is embedded and has no signature or key of its
+> own (D188-2), so §4's signing, serial and expiry fields do not apply. Hashes
+> come only from vendor-signed checksum files (`scripts/build_os_catalog.py`).
 
 > **Status: PROPOSAL — design only, nothing adopted or built.** Prepared
 > 2026-11-19 by Claude (Opus 5.5) from the Notion Ref 188 title, the Ref 184
