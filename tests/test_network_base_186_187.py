@@ -253,6 +253,7 @@ def test_kiosk_reports_the_firewall_and_network_state():
 
 NETWORK_STATE = CHROOT / "usr/lib/beamo-wipe/net/network-state"
 STATE_UNITS = ("iwd.service", "systemd-networkd.service", "systemd-networkd.socket",
+               "systemd-networkd-wait-online.service",
                "systemd-resolved.service", "usbmuxd.service", "wpa_supplicant.service",
                "NetworkManager.service", "systemd-timesyncd.service")
 
@@ -293,16 +294,61 @@ def test_network_state_covers_every_network_unit():
 
 def test_no_bus_request_or_plugged_in_phone_starts_a_network_service():
     hook = HOOK.read_text(encoding="utf-8")
-    for name in ("net.connman.iwd", "org.freedesktop.network1", "org.freedesktop.resolve1"):
-        assert name in hook.split("for name in", 1)[1].split("done", 1)[0]
-    assert 'rm -f -- "/usr/share/dbus-1/system-services/${name}.service"' in hook
-    assert 'echo "ERROR: D-Bus can still start a network service ($name)"' in hook
+    removed, checked = (part.split("done", 1)[0] for part in hook.split("for name in")[1:3])
+    for name in ("net.connman.iwd", "org.freedesktop.network1", "org.freedesktop.resolve1",
+                 "org.freedesktop.timesync1"):
+        assert name in removed and name in checked
+    assert 'rm -f -- "/usr/share/dbus-1/system-services/${name}.service"' in removed
+    assert 'echo "ERROR: D-Bus can still start a network service ($name)"' in checked
     assert 'echo "ERROR: D-Bus alias $alias still exists"' in hook
-    # Debian's usbmuxd udev rule (SYSTEMD_WANTS) is masked by a /dev/null override.
-    assert 'ln -sfn /dev/null "/etc/udev/rules.d/${rule##*/}"' in hook
+    # Debian's usbmuxd udev rule is overridden by a copy without SYSTEMD_WANTS,
+    # and the build fails if any override still could start it.
+    assert 'override="/etc/udev/rules.d/${rule##*/}"' in hook
+    assert "grep -Eq 'SYSTEMD_WANTS|usbmuxd\\.service|systemctl' \"$override\"" in hook
     assert 'echo "ERROR: a udev rule can still start usbmuxd (${rule##*/})"' in hook
     check = hook.split('echo "ERROR: a network service is still enabled at boot"', 1)[0].rsplit("if find", 1)[1]
     assert "-path '*.requires/*'" in check and "-name 'usbmuxd*'" in check and "-name 'iwd*'" in check
+
+
+# Debian bookworm usbmuxd 1.1.1: /lib/udev/rules.d/39-usbmuxd.rules.
+DEBIAN_USBMUXD_RULE = """\
+# usbmuxd (Apple Mobile Device Muxer listening on /run/usbmuxd)
+
+# systemd should receive all events relating to device
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ENV{PRODUCT}=="5ac/12[9a][0-9a-f]/*", TAG+="systemd"
+
+# Initialize iOS devices into "deactivated" USB configuration state and activate usbmuxd
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ENV{PRODUCT}=="5ac/12[9a][0-9a-f]/*", ACTION=="add", \
+ENV{USBMUX_SUPPORTED}="1", ATTR{bConfigurationValue}="0", OWNER="usbmux", ENV{SYSTEMD_WANTS}="usbmuxd.service"
+
+# Make sure properly configured devices are still picked up
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ENV{PRODUCT}=="5ac/8600/*", ACTION=="add", \
+ENV{USBMUX_SUPPORTED}="1", OWNER="usbmux", ENV{SYSTEMD_WANTS}="usbmuxd.service"
+
+# Exit usbmuxd when the last device is removed
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ENV{PRODUCT}=="5ac/12[9a][0-9a-f]/*", ACTION=="remove", \
+RUN+="/usr/sbin/usbmuxd -x"
+""".replace("\\\n", "")
+
+
+@pytest.mark.skipif(shutil.which("sed") is None or shutil.which("grep") is None, reason="needs sed and grep")
+def test_the_usbmuxd_override_keeps_everything_but_the_start_on_plug(tmp_path):
+    hook = HOOK.read_text(encoding="utf-8")
+    expression = re.search(r"sed -e '([^']+)' -- \"\$rule\" > \"\$override\"", hook).group(1)
+    rule = tmp_path / "39-usbmuxd.rules"
+    rule.write_text(DEBIAN_USBMUXD_RULE, encoding="ascii")
+    override = subprocess.run(["sed", "-e", expression, "--", str(rule)],  # noqa: S603, S607
+                              capture_output=True, text=True, check=True).stdout
+    assert "SYSTEMD_WANTS" not in override and "usbmuxd.service" not in override
+    # The owner, the configuration reset and the clean-up on unplug stay.
+    assert override.count('OWNER="usbmux"') == 2 and 'ATTR{bConfigurationValue}="0"' in override
+    assert 'RUN+="/usr/sbin/usbmuxd -x"' in override and 'TAG+="systemd"' in override
+    assert override == DEBIAN_USBMUXD_RULE.replace(', ENV{SYSTEMD_WANTS}="usbmuxd.service"', "")
+    # The build check passes on the override and fails on Debian's rule.
+    (tmp_path / "override").write_text(override, encoding="ascii")
+    check = ["grep", "-Eq", r"SYSTEMD_WANTS|usbmuxd\.service|systemctl"]
+    assert subprocess.run([*check, str(tmp_path / "override")], check=False).returncode == 1  # noqa: S603
+    assert subprocess.run([*check, str(rule)], check=False).returncode == 0  # noqa: S603
 
 
 def test_firewall_lets_nothing_redirect_this_computer():

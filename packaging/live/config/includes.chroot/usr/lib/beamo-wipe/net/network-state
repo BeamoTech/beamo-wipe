@@ -9,6 +9,7 @@
 set -u
 
 for unit in iwd.service systemd-networkd.service systemd-networkd.socket \
+  systemd-networkd-wait-online.service \
   systemd-resolved.service usbmuxd.service wpa_supplicant.service \
   NetworkManager.service systemd-timesyncd.service
 do

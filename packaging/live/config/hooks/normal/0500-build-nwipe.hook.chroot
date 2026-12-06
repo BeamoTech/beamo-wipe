@@ -200,18 +200,26 @@ do
   rm -f -- "$link"
 done
 # No D-Bus request may start one either: their bus activation files go, so
-# only systemctl (an install journey) can start them.
-for name in net.connman.iwd org.freedesktop.network1 org.freedesktop.resolve1; do
+# only systemctl (an install journey) can start them. timesyncd is masked
+# too; its activation file goes as well.
+for name in net.connman.iwd org.freedesktop.network1 org.freedesktop.resolve1 \
+  org.freedesktop.timesync1
+do
   rm -f -- "/usr/share/dbus-1/system-services/${name}.service"
 done
 # usbmuxd (iPhone tethering): Debian's udev rule starts it as soon as an
 # iPhone is plugged in, which may also show the phone's "Trust This
-# Computer?" prompt in the middle of a wipe. Only a journey may start it, so
-# each such rule is masked by an empty override of the same name.
+# Computer?" prompt in the middle of a wipe. Only a journey may start it.
+# The rest of the rule (the usbmux device owner, the USB configuration reset
+# and the clean-up on unplug) is what usbmuxd needs once a journey starts
+# it, so each rule is overridden by a copy without its SYSTEMD_WANTS.
 mkdir -p /etc/udev/rules.d
 for rule in /lib/udev/rules.d/*usbmuxd* /usr/lib/udev/rules.d/*usbmuxd*; do
   [ -e "$rule" ] || continue
-  ln -sfn /dev/null "/etc/udev/rules.d/${rule##*/}"
+  override="/etc/udev/rules.d/${rule##*/}"
+  rm -f -- "$override"
+  sed -e 's/,[[:space:]]*ENV{SYSTEMD_WANTS}[+]*=[[:space:]]*"[^"]*"//g' -- "$rule" > "$override"
+  chmod 0644 "$override"
 done
 if find /etc/systemd/system /lib/systemd/system /usr/lib/systemd/system \
     \( -path '*.wants/*' -o -path '*.requires/*' \) \( \
@@ -223,7 +231,9 @@ if find /etc/systemd/system /lib/systemd/system /usr/lib/systemd/system \
   echo "ERROR: a network service is still enabled at boot" >&2
   exit 1
 fi
-for name in net.connman.iwd org.freedesktop.network1 org.freedesktop.resolve1; do
+for name in net.connman.iwd org.freedesktop.network1 org.freedesktop.resolve1 \
+  org.freedesktop.timesync1
+do
   if [ -e "/usr/share/dbus-1/system-services/${name}.service" ]; then
     echo "ERROR: D-Bus can still start a network service ($name)" >&2
     exit 1
@@ -239,7 +249,9 @@ do
 done
 for rule in /lib/udev/rules.d/*usbmuxd* /usr/lib/udev/rules.d/*usbmuxd*; do
   [ -e "$rule" ] || continue
-  if [ "$(readlink "/etc/udev/rules.d/${rule##*/}")" != /dev/null ]; then
+  override="/etc/udev/rules.d/${rule##*/}"
+  if [ -L "$override" ] || [ ! -f "$override" ] \
+    || grep -Eq 'SYSTEMD_WANTS|usbmuxd\.service|systemctl' "$override"; then
     echo "ERROR: a udev rule can still start usbmuxd (${rule##*/})" >&2
     exit 1
   fi
