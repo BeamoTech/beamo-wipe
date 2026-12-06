@@ -10614,3 +10614,16 @@ another very thorough and comprehensive pass of this." Repo
     - `docs/manufacturing.md` keeps the system image as the only golden image
       until then.
   - Next in order: Ref 185 P2, then Refs 186/187, 188/204, 206 (Phase 2).
+  - BW-185-P2: built on branch `feat/ref185-areas-20261204`, stacked on
+    Ref 185 part 1.
+    - Code: `src/beamo_wipe/usb_areas.py`, plus `usb_layout.area_partition`
+      and the shared ext4 format constants.
+    - Tests: `tests/test_usb_areas_185.py` uses fake tools and mount tables
+      plus one real `mkfs.ext4` on a regular file. These tests, ruff and
+      mypy pass in WSL.
+    - Remaining: the UI prompt that creates `RecreateConsent` (with Ref 190)
+      and the first callers (Refs 188, 193).
+  - Ref 186 design note: the kiosk unit has `PrivateNetwork=yes` and
+    `RestrictAddressFamilies=AF_UNIX`, so Wi-Fi and downloads need a
+    separate network helper service outside the kiosk, reached over
+    AF_UNIX. Keep the kiosk itself offline.

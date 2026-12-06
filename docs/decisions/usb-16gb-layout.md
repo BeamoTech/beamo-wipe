@@ -9,6 +9,10 @@
 > the identified boot disk's partitions) and the BIOS and UEFI QEMU boots, with
 > the stick writable so only its boot identity can hide it. §6 below is the
 > original plan; where part 1 put the work elsewhere, the note under §6 says so.
+> Part 2 is built: `src/beamo_wipe/usb_areas.py` follows §5. It mounts only
+> partitions 2 and 3 of the identified boot disk, verifies each mount and
+> writes files atomically through a checked descriptor. It also does the
+> D185-4 re-create, with the owner's consent, inside one intact partition.
 
 > **Original status (2026-11-19, superseded by the update above): PROPOSAL —
 > design only, nothing adopted or built.** Prepared
@@ -124,6 +128,7 @@
 | New state/cache module | Mount, journal, cache I/O as §5 | Power-loss and corruption fixtures on regular files only |
 | `docs/manufacturing.md` | Capacity rule uses the new image size; qualification adds a minimum byte count | — |
 | QEMU gate | Boot the 3-partition image on BIOS and UEFI | Hosted gate (final candidate only) |
+| Physical (Ref 208) | Windows/macOS insertion behaviour; firmware boot with extra partitions | Physical rows, Jack's authorization |
 
 **Where part 1 put the work (2026-12-05).** The full-layout image is built by a
 new `scripts/build_full_layout_image.py` from the unchanged system image that
@@ -133,8 +138,7 @@ inside `build-usb-image.sh`. The read-only resolver is a new
 identification and disk selection are exactly as before. The QEMU gate boots
 the full-layout image writable on BIOS and UEFI and checks that the image
 carries the tested system image's partition 1 bytes and names it in its
-receipt.
-| Physical (Ref 208) | Windows/macOS insertion behaviour; firmware boot with extra partitions | Physical rows, Jack's authorization |
+receipt, and that the receipt names the full image's own hash.
 
 ## 7. Risks
 

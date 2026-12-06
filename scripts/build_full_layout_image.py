@@ -35,10 +35,7 @@ CHUNK = L.MIB
 STATE_UUID = "b5a0e1d4-5a7e-4b1e-9e0a-000000000002"
 CACHE_UUID = "b5a0e1d4-ca5e-4b1e-9e0a-000000000003"
 FAKE_TIME = "1735689600"  # 2025-01-01T00:00:00Z
-EXT4_FEATURES = (
-    "none,has_journal,ext_attr,resize_inode,dir_index,filetype,extent,flex_bg,"
-    "sparse_super,large_file,huge_file,dir_nlink,extra_isize,64bit,metadata_csum"
-)
+EXT4_FEATURES = L.EXT4_FEATURES
 LAYOUT_TEXT = (
     "MBR: active FAT32 system partition 1 at sector 2048; ext4 BEAMO_STATE partition 2; "
     "ext4 BEAMO_CACHE partition 3; ends at 14000 MiB"
@@ -109,7 +106,7 @@ def make_ext4(path: Path, *, size: int, label: str, uuid: str, largefile: bool) 
         "-E", f"lazy_itable_init=0,lazy_journal_init=0,root_owner=0:0,hash_seed={uuid}",
     ]
     if largefile:
-        command += ["-i", str(4 * L.MIB)]
+        command += ["-i", str(L.EXT4_CACHE_BYTES_PER_INODE)]
     command.append(str(path))
     env = dict(os.environ, MKE2FS_CONFIG="/dev/null", E2FSPROGS_FAKE_TIME=FAKE_TIME)
     subprocess.run(command, check=True, env=env, stdout=subprocess.DEVNULL)  # noqa: S603

@@ -225,7 +225,7 @@ group. Each pull request carries:
 |---|---|---|
 | 189 | Read-only probe module, fixed serial marker, QEMU check on every guest | Built (PR #163). The information screen arrives with the Plan screen (Ref 190). |
 | 185 | Part 1: full-layout image builder, boot-disk layout resolver, kiosk marker, BIOS and UEFI QEMU boots of the full-layout image | Built (Ref 185 part 1 PR). The full-layout image is built and QEMU-checked by the CI gate but **not yet published** by `release.yml`. |
-| 185 | Part 2: state and cache mount module, D185-4 re-create inside one partition | Not started. Needed before Refs 188 and 193 write anything. |
+| 185 | Part 2: state and cache mount module, D185-4 re-create inside one partition | Built (Ref 185 part 2 PR): `src/beamo_wipe/usb_areas.py`. The owner prompt that creates the D185-4 consent arrives with the Plan screen (Ref 190). Nothing calls the module until Refs 188 and 193. |
 | 185 | Publication of the full-layout image for download and manufacturing | Not started. It changes release automation and needs its own release. |
 
 ## What changed in the repository

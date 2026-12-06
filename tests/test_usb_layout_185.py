@@ -7,6 +7,7 @@ import copy
 import hashlib
 import importlib.util
 import json
+import re
 import shutil
 import struct
 import subprocess
@@ -92,7 +93,9 @@ def test_markers_fit_the_serial_marker_rule():
 
 def test_full_layout_resolves_to_the_boot_disk_partitions():
     areas = L.resolve([boot_disk(full_layout()), internal_disk()], "/dev/sda")
-    assert areas == L.Areas(L.LAYOUT_FULL, state="/dev/sda2", cache="/dev/sda3")
+    assert areas == L.Areas(L.LAYOUT_FULL, state="/dev/sda2", cache="/dev/sda3", signature=SIG)
+    assert L.table_signature([boot_disk(full_layout())], "/dev/sda") == SIG
+    assert L.table_signature([boot_disk(full_layout())], "/dev/sdz") is None
     assert areas.usable
 
 
@@ -493,7 +496,11 @@ def _binding() -> str:
     source = QEMU.read_text(encoding="utf-8")
     start = source.index("# D185-1: the full-layout image must carry")
     end = source.index("# End of the full-layout binding (D185-1).", start)
-    assert end < source.index("\nboot_probe bios-usb no\n")  # before any guest boots
+    # Before any guest boots: every QEMU command except the version query
+    # (all of them inside boot_probe today) comes after the binding.
+    boots = [m.start() for m in re.finditer(r"qemu-system-x86_64 (?!--version)", source)]
+    assert boots and all(end < at for at in boots)
+    assert end < source.index("\nboot_probe() {")
     return source[start:end]
 
 
@@ -503,6 +510,8 @@ def _binding() -> str:
     ("receipt", "flip", "message"),
     [
         ("other", None, "receipt names another system image"),
+        ("other_full", None, "receipt names another system image or another full image"),
+        ("no_full", None, "receipt names another system image or another full image"),
         ("missing", None, "receipt names another system image"),
         ("garbage", None, "receipt names another system image"),
         # The receipt is right but partition 1 differs: cmp stops at the first difference.
@@ -527,16 +536,21 @@ def test_the_gate_refuses_a_full_image_from_another_build(tmp_path, receipt, fli
         with full.open("r+b") as image:
             image.seek(flip)
             image.write(b"\x01")
-    system_sha = "ab" * 32  # the gate's own hash of the system image (QEMU_USB_SHA)
+    # The gate's own hashes of both images (QEMU_USB_SHA, QEMU_USB_FULL_SHA).
+    system_sha, full_sha = "ab" * 32, "cd" * 32
     receipt_path = tmp_path / "full.img.json"
     if receipt == "garbage":
         receipt_path.write_text("{not json", encoding="utf-8")
     elif receipt != "missing":
-        named = system_sha if receipt == "same" else "0" * 64
-        receipt_path.write_text(json.dumps({"system_image_sha256": named}), encoding="utf-8")
-    script = 'set -Eeuo pipefail\nUSB_IMAGE="$1"; USB_FULL_IMAGE="$2"; QEMU_USB_SHA="$3"\n' + binding + "echo BOUND\n"
+        fields = {"system_image_sha256": system_sha if receipt != "other" else "0" * 64,
+                  "sha256": full_sha if receipt != "other_full" else "0" * 64}
+        if receipt == "no_full":
+            del fields["sha256"]
+        receipt_path.write_text(json.dumps(fields), encoding="utf-8")
+    script = ('set -Eeuo pipefail\nUSB_IMAGE="$1"; USB_FULL_IMAGE="$2"; QEMU_USB_SHA="$3"; QEMU_USB_FULL_SHA="$4"\n'
+              + binding + "echo BOUND\n")
     result = subprocess.run(  # noqa: S603
-        ["/bin/bash", "-c", script, "bind", str(system), str(full), system_sha],
+        ["/bin/bash", "-c", script, "bind", str(system), str(full), system_sha, full_sha],
         capture_output=True, text=True, check=False, timeout=60,
     )
     if not message:
