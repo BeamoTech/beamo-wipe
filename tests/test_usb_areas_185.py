@@ -347,9 +347,13 @@ def test_mount_failure_is_reported(tmp_path):
         assert error.value.code == A.E_MOUNT_ERROR
 
 
-@pytest.mark.parametrize(("code", "expected"), [(32, A.E_MOUNT_FAILED), (16, A.E_MOUNT_ERROR)])
+@pytest.mark.parametrize(("code", "expected"), [(32, A.E_MOUNT_ERROR), (16, A.E_MOUNT_ERROR)])
 def test_a_failed_mount_that_still_mounted_is_undone(tmp_path, code, expected):
-    """mount can exit non-zero after the kernel mounted (a later step failed)."""
+    """mount can exit non-zero after the kernel mounted (a later step failed).
+
+    The kernel accepted the file system then, so even exit 32 is a mount
+    error, never a refused (failed) area.
+    """
     target = _target(tmp_path)
     table = {"text": ""}
 
@@ -567,6 +571,24 @@ def test_a_replay_mount_the_kernel_does_not_show_read_only_is_refused(tmp_path):
                  block=always, mount_root=tmp_path, ext4_options=journaled)  # the kernel says rw
     assert error.value.code == A.E_MOUNT_NOT_VERIFIED
     assert [call[0] for call in calls] == ["e2fsck", "mount", "umount"]
+
+
+def test_a_replay_mount_that_exits_32_but_mounted_never_formats(tmp_path):
+    """The kernel mounted (and replayed the journal) though mount(8) exited 32."""
+    table = {"text": ""}
+
+    def after(argv):
+        if argv[0] == "mount":
+            table["text"] = mountinfo_row("/dev/sda3", str(tmp_path / "cache"), dev="8:3")
+        elif argv[0] == "umount":
+            table["text"] = ""
+
+    tools = Tools({"e2fsck": 4, "mount": 32}, after=after)
+    with pytest.raises(A.AreaError) as error:
+        recreate(full(), BOOT, A.CACHE, consent(A.CACHE), run=tools, mountinfo=lambda: table["text"],
+                 block=always, mount_root=tmp_path)
+    assert error.value.code == A.E_MOUNT_ERROR
+    assert [call[0] for call in tools.calls] == ["e2fsck", "mount", "umount"]
 
 
 def _unsafe(_mountpoint: Path) -> None:
@@ -795,8 +817,9 @@ def test_recreated_file_system_is_what_the_resolver_expects(tmp_path):
     assert "TYPE=ext4" in probe and f"LABEL={L.STATE_LABEL}" in probe
 
 
-@pytest.mark.skipif(any(shutil.which(tool) is None for tool in ("mkfs.ext4", "e2fsck", "debugfs")),
-                    reason="needs e2fsprogs")
+@pytest.mark.skipif(any(shutil.which(tool) is None or shutil.which(tool, path=A._TOOL_ENV["PATH"]) is None
+                        for tool in ("mkfs.ext4", "e2fsck", "debugfs")),
+                    reason="needs e2fsprogs, also on run_tool's fixed PATH")
 def test_real_e2fsck_reports_a_damaged_area_as_failed(tmp_path):
     """On a regular file: e2fsck -n exits 12 (4|8) for a cleared root inode, which is damage."""
     image = tmp_path / "state.img"

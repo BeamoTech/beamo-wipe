@@ -348,7 +348,10 @@ def check(
     """Read-only file-system check (e2fsck -n) of an unmounted area.
 
     True when clean, False when e2fsck found errors left uncorrected (the 4
-    flag: exit 4, or 12 when it also had to stop part way). Any other exit
+    flag: exit 4, or 12 when it also had to stop part way). Exit 12 can also
+    follow a read error part way through; that still means this area cannot
+    be read back as a whole, and a re-create also needs the owner's consent
+    from a prompt that says what will be lost. Any other exit
     (an operational error alone, a missing tool, a timeout, a usage error)
     says nothing about the area and raises check_not_run, so it can never
     lead to a re-create.
@@ -420,10 +423,14 @@ def _mount(
     argv = ["mount", "-t", "ext4", "-o", options, "--", target.device, str(target.mountpoint)]
     code = run(argv)
     if code != 0:
-        # mount can fail after the kernel already mounted (a later step): undo that.
+        # mount can exit non-zero (even 32) after the kernel already mounted,
+        # when a later step fails. Then the kernel accepted the file system (and
+        # replayed its journal), so this is never "refused": undo the mount and
+        # report a mount error, which stops a re-create.
         left = _mounted_at(target.mountpoint, parse_mountinfo(mountinfo()))
         if left is not None and left.source == target.device:
             run(["umount", "--", str(target.mountpoint)])
+            raise AreaError(E_MOUNT_ERROR)
         if code == MOUNT_REFUSED:
             raise AreaError(E_MOUNT_FAILED)
         raise AreaError(E_MOUNT_ERROR)  # permissions, a missing tool, a timeout: not the area
