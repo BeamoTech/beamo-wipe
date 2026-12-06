@@ -8,18 +8,27 @@ those two file systems (amended L3):
 
 - An area is used only when usb_layout resolved it as partition 2 or 3 of
   the identified boot disk. Nothing here looks a device up by label.
+- lsblk data can be stale (a stick re-enumerated, another disk taking its
+  name). Right before any mount or mkfs, the device is re-checked live:
+  sysfs must show it as that partition number, start and size of the boot
+  disk, its node must be that partition's device number, and the boot
+  disk's MBR signature, read now, must be the one the areas were resolved
+  with.
 - Mounts go to /run/beamo/<area>, with nosuid, nodev, noexec, noatime and
-  data=journal. Each mount is verified in the mount table before use, and
-  every file access goes through a directory descriptor whose device must
-  match that mount.
-- Files are written whole: a private temporary file, fsync, atomic rename,
-  then a directory fsync. Names are plain file names, links are never
-  followed, and a write that would leave less than a fixed reserve of free
-  space is refused.
+  data=journal. Each mount is verified in the mount table (source, root,
+  ext4 and every option) before use, and every file access goes through a
+  directory descriptor whose device must match that mount.
+- Files are written whole: a randomly named private temporary file, fsync,
+  atomic rename, then a directory fsync. Leftover temporary files from a
+  power cut are removed after each mount. Names are plain file names, links
+  are never followed, and a write that would leave less than a fixed
+  reserve of free space is refused.
 - D185-4: when an area fails its check, the ext4 file system inside that
   one partition may be re-created, only with the owner's consent from a
-  clear prompt. The partition must keep its number, type and size in the
-  same partition table as the system partition. The partition table,
+  clear prompt, bound to this area and this boot disk's signature. The
+  partition must still be that disk's own partition in its place. A failed
+  check first gets one journal replay (a verified mount and unmount), so an
+  unclean unplug is never mistaken for damage. The partition table,
   partition 1 and the other area are never touched.
 - If anything is missing, full or wrong, the caller loses the area and
   carries on without it. Nothing ever falls back to another disk (L3, §5.7).
@@ -31,6 +40,7 @@ from __future__ import annotations
 
 import os
 import re
+import secrets
 import stat
 import subprocess
 from contextlib import contextmanager
@@ -51,6 +61,10 @@ MOUNT_DATA = "data=journal"
 # Never fill an area completely: ext4 and the journal need room to work.
 FREE_RESERVE_BYTES = 16 * L.MIB
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+# write_file's temporary names: ".<name>.<16 hex>.tmp". A real name never
+# starts with "." or ends with ".tmp", so the two can never collide.
+_TEMPORARY_RE = re.compile(r"\.[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.[0-9a-f]{16}\.tmp")
+SYS_BLOCK = Path("/sys/class/block")
 _TOOL_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "MKE2FS_CONFIG": "/dev/null"}
 _TOOL_TIMEOUT_SECONDS = 900
 
@@ -61,6 +75,8 @@ E_BAD_AREA = "bad_area"
 E_NOT_FULL_LAYOUT = "not_full_layout"
 E_NOT_BLOCK_DEVICE = "not_block_device"
 E_NOT_ON_BOOT_DISK = "not_on_boot_disk"
+E_DEVICE_CHANGED = "device_changed"
+E_WRITTEN_NOT_DURABLE = "written_not_durable"
 E_ALREADY_MOUNTED = "already_mounted"
 E_UNSAFE_MOUNTPOINT = "unsafe_mountpoint"
 E_MOUNT_FAILED = "mount_failed"
@@ -93,6 +109,11 @@ class Area:
     name: str
     device: str
     mountpoint: Path
+    # Set by area(): the boot disk and its MBR signature, for the live re-check
+    # before a mount. An Area without them can still use an existing verified
+    # mount (files), but mount() refuses it.
+    boot_path: str = ""
+    signature: str = ""
 
 
 @dataclass(frozen=True)
@@ -100,11 +121,14 @@ class RecreateConsent:
     """The owner's answer to the D185-4 prompt, for one area of one boot disk.
 
     Only the UI creates this, after showing what will be lost. It names the
-    area and the boot disk so a consent can never apply to another target.
+    area, the boot disk and that disk's MBR signature (``Areas.signature``),
+    so a consent can never apply to another target, even one that later
+    takes the same device name.
     """
 
     area: str
     boot_path: str
+    signature: str
 
 
 @dataclass(frozen=True)
@@ -114,6 +138,7 @@ class MountEntry:
     fstype: str
     options: frozenset[str]
     dev: tuple[int, int]
+    root: str = "/"
 
 
 def run_tool(argv: Sequence[str]) -> int:
@@ -175,6 +200,7 @@ def parse_mountinfo(text: str) -> List[MountEntry]:
         entries.append(MountEntry(
             source=_unescape(tail[1]), mountpoint=_unescape(fields[4]),
             fstype=tail[0], options=frozenset(options), dev=(int(major), int(minor)),
+            root=_unescape(fields[3]),
         ))
     return entries
 
@@ -194,22 +220,82 @@ def _device_mounted(device: str, entries: Sequence[MountEntry]) -> bool:
 
 
 def _on_boot_disk(device: str, boot_path: str, number: int) -> bool:
-    """``/dev/sdb`` + 2 -> ``/dev/sdb2``; ``/dev/nvme0n1`` + 2 -> ``/dev/nvme0n1p2``."""
-    if not device.startswith("/dev/") or not boot_path.startswith("/dev/"):
+    """``/dev/sdb`` + 2 -> ``/dev/sdb2``; ``/dev/nvme0n1`` + 2 -> ``/dev/nvme0n1p2``.
+
+    The kernel adds "p" exactly when the disk name ends in a digit (nvme,
+    mmcblk, loop), so only that one form is accepted: ``/dev/sdap2`` is not
+    partition 2 of ``/dev/sda``, and ``/dev/nvme0n12`` is not partition 2 of
+    ``/dev/nvme0n1``.
+    """
+    if not device.startswith("/dev/") or not boot_path.startswith("/dev/") or len(boot_path) <= 5:
         return False
-    return device in (f"{boot_path}{number}", f"{boot_path}p{number}")
+    separator = "p" if boot_path[-1].isdigit() else ""
+    return device == f"{boot_path}{separator}{number}"
+
+
+def disk_signature(disk_path: str) -> Optional[str]:
+    """The disk's MBR signature read now, as lsblk prints it in PARTUUIDs."""
+    try:
+        fd = os.open(disk_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        sector = os.pread(fd, 512, 0)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    if len(sector) != 512 or sector[510:512] != b"\x55\xaa":
+        return None
+    return f"{int.from_bytes(sector[440:444], 'little'):08x}"
+
+
+def live_partition_ok(
+    target: Area, *, sys_block: Path = SYS_BLOCK,
+    signature_of: Callable[[str], Optional[str]] = disk_signature,
+    stat_of: Callable[[str], Any] = os.stat,
+) -> bool:
+    """Is ``target.device`` still that area's partition of the boot disk, right now?
+
+    lsblk data may be stale by the time anything is mounted or formatted, so
+    this reads the kernel's current view (sysfs) and the disk itself.
+    """
+    spec = SPECS.get(target.name)
+    if spec is None or not target.signature or not _on_boot_disk(target.device, target.boot_path, spec.number):
+        return False
+    name, disk = target.device[len("/dev/"):], target.boot_path[len("/dev/"):]
+    if not (L._KERNEL_NAME.fullmatch(name) and L._KERNEL_NAME.fullmatch(disk)):
+        return False
+    try:
+        node = (sys_block / name).resolve(strict=True)  # .../block/<disk>/<partition>
+        values = {key: (node / key).read_text(encoding="ascii").strip()
+                  for key in ("partition", "start", "size", "dev")}
+        info = stat_of(target.device)
+    except (OSError, UnicodeDecodeError, RuntimeError, ValueError):
+        return False
+    if node.name != name or node.parent.name != disk or not stat.S_ISBLK(info.st_mode):
+        return False
+    expected = {
+        "partition": str(spec.number),
+        "start": str(spec.start // L.SECTOR),
+        "size": str(spec.size // L.SECTOR),
+        "dev": f"{os.major(info.st_rdev)}:{os.minor(info.st_rdev)}",
+    }
+    if values != expected:
+        return False
+    return signature_of(target.boot_path) == target.signature
 
 
 def area(areas: L.Areas, name: str, boot_path: str, *, mount_root: Path = MOUNT_ROOT) -> Area:
     """The usable area ``name`` from a FULL layout resolution of ``boot_path``."""
     if name not in SPECS:
         raise AreaError(E_BAD_AREA)
-    if not areas.usable:
+    if not areas.usable or not areas.signature:
         raise AreaError(E_NOT_FULL_LAYOUT)
     device = areas.state if name == STATE else areas.cache
     if not device or not _on_boot_disk(device, boot_path, SPECS[name].number):
         raise AreaError(E_NOT_ON_BOOT_DISK)
-    return Area(name, device, mount_root / name)
+    return Area(name, device, mount_root / name, boot_path, areas.signature)
 
 
 def check(
@@ -246,11 +332,14 @@ def _prepare_mountpoint(mountpoint: Path) -> None:
 
 
 def _verified(entry: Optional[MountEntry], target: Area) -> bool:
+    """The whole file system of exactly this device, with every promised option."""
     return (
         entry is not None
         and entry.source == target.device
+        and entry.root == "/"  # not a bind mount of a directory inside it
         and entry.fstype == "ext4"
-        and {"nosuid", "nodev", "noexec"} <= entry.options
+        and set(MOUNT_FLAGS) <= entry.options
+        and MOUNT_DATA in entry.options
     )
 
 
@@ -258,10 +347,13 @@ def mount(
     target: Area, *, run: Runner = run_tool, mountinfo: Callable[[], str] = read_mountinfo,
     block: Callable[[str], bool] = is_block_device,
     prepare: Callable[[Path], None] = _prepare_mountpoint,
+    live: Callable[[Area], bool] = live_partition_ok,
 ) -> Path:
     """Mount one area and prove the mount before anyone writes to it."""
     if not block(target.device):
         raise AreaError(E_NOT_BLOCK_DEVICE)
+    if not live(target):
+        raise AreaError(E_DEVICE_CHANGED)
     entries = parse_mountinfo(mountinfo())
     if _device_mounted(target.device, entries) or _mounted_at(target.mountpoint, entries):
         raise AreaError(E_ALREADY_MOUNTED)
@@ -273,6 +365,10 @@ def mount(
     if not _verified(_mounted_at(target.mountpoint, parse_mountinfo(mountinfo())), target):
         run(["umount", "--", str(target.mountpoint)])
         raise AreaError(E_MOUNT_NOT_VERIFIED)
+    try:
+        clean_temporary(target, mountinfo=mountinfo)
+    except AreaError:
+        pass  # leftovers never block a write (random names); cleaning is best effort
     return target.mountpoint
 
 
@@ -303,20 +399,43 @@ def mkfs_argv(name: str, device: str) -> List[str]:
     return argv + ["--", device]
 
 
+def _healthy_after_replay(
+    target: Area, *, run: Runner, mountinfo: Callable[[], str], block: Callable[[str], bool],
+    prepare: Callable[[Path], None], live: Callable[[Area], bool],
+) -> bool:
+    """A failed e2fsck -n may only mean an unreplayed journal (an unclean unplug).
+
+    e2fsck -n never replays the journal, so first let the kernel do it with one
+    verified mount and unmount of this area, then check again. If the area
+    will not mount, it stays failed.
+    """
+    try:
+        mount(target, run=run, mountinfo=mountinfo, block=block, prepare=prepare, live=live)
+    except AreaError:
+        return False
+    unmount(target, run=run, mountinfo=mountinfo)
+    return check(target, run=run, mountinfo=mountinfo, block=block)
+
+
 def recreate(
     blockdevices: Sequence[Dict[str, Any]], boot_path: str, name: str,
     consent: Optional[RecreateConsent], *, run: Runner = run_tool,
     mountinfo: Callable[[], str] = read_mountinfo,
     block: Callable[[str], bool] = is_block_device,
+    prepare: Callable[[Path], None] = _prepare_mountpoint,
+    live: Callable[[Area], bool] = live_partition_ok,
+    mount_root: Path = MOUNT_ROOT,
 ) -> str:
     """D185-4: re-create the file system inside one failed area. Returns its device.
 
     Allowed only when, on the identified boot disk:
-    - the owner consented for exactly this area and boot disk;
-    - the partition keeps its number, type and size next to the system
-      partition in the same table (usb_layout.area_partition);
-    - the area failed its check: either usb_layout reports it damaged, or
-      its file system fails e2fsck -n;
+    - the owner consented for exactly this area, boot disk and disk signature;
+    - the partition is still that disk's own partition in its place, next to
+      the intact system partition (usb_layout.area_partition);
+    - the device is, right now, that partition of that disk (live_partition_ok),
+      checked again immediately before mkfs;
+    - the area failed its check: either usb_layout reports it damaged, or its
+      file system fails e2fsck -n even after one journal replay;
     - nothing on that partition is mounted.
     """
     if name not in SPECS:
@@ -327,19 +446,30 @@ def recreate(
     device = L.area_partition(blockdevices, boot_path, spec)
     if device is None or not _on_boot_disk(device, boot_path, spec.number):
         raise AreaError(E_RECREATE_NOT_ALLOWED)
+    signature = L.table_signature(blockdevices, boot_path)
+    if not signature or consent.signature != signature:
+        raise AreaError(E_NO_CONSENT)
+    target = Area(name, device, mount_root / name, boot_path, signature)
     if not block(device):
         raise AreaError(E_NOT_BLOCK_DEVICE)
+    if not live(target):
+        raise AreaError(E_DEVICE_CHANGED)
     if _device_mounted(device, parse_mountinfo(mountinfo())):
         raise AreaError(E_ALREADY_MOUNTED)
     resolved = L.resolve(blockdevices, boot_path)
     if resolved.layout == L.LAYOUT_DAMAGED and _REASONS[name] in resolved.reasons:
         pass  # the file system or label is gone; the partition shape is intact
     elif resolved.layout in (L.LAYOUT_FULL, L.LAYOUT_DAMAGED):
-        target = Area(name, device, MOUNT_ROOT / name)
-        if check(target, run=run, mountinfo=mountinfo, block=block):
+        if check(target, run=run, mountinfo=mountinfo, block=block) or _healthy_after_replay(
+                target, run=run, mountinfo=mountinfo, block=block, prepare=prepare, live=live):
             raise AreaError(E_AREA_HEALTHY)
     else:
         raise AreaError(E_RECREATE_NOT_ALLOWED)
+    # The last moment before anything is written: the same device, unmounted.
+    if not live(target):
+        raise AreaError(E_DEVICE_CHANGED)
+    if _device_mounted(device, parse_mountinfo(mountinfo())):
+        raise AreaError(E_ALREADY_MOUNTED)
     if run(mkfs_argv(name, device)) != 0:
         raise AreaError(E_MKFS_FAILED)
     if run(["tune2fs", "-o", "journal_data", "--", device]) != 0:
@@ -390,7 +520,9 @@ def write_file(
         info = os.fstatvfs(fd)
         if len(data) + FREE_RESERVE_BYTES > info.f_bavail * info.f_frsize:
             raise AreaError(E_NO_SPACE)
-        temporary = f".{name}.{os.getpid()}.tmp"
+        # Random, never the PID: a kiosk's PID repeats every boot, and a name
+        # left by a power cut must never block the next write (O_EXCL).
+        temporary = f".{name}.{secrets.token_hex(8)}.tmp"
         try:
             out = os.open(
                 temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600,
@@ -407,13 +539,43 @@ def write_file(
             finally:
                 os.close(out)
             os.rename(temporary, name, src_dir_fd=fd, dst_dir_fd=fd)
-            os.fsync(fd)
         except OSError as exc:
             try:
                 os.unlink(temporary, dir_fd=fd)
             except OSError:
                 pass
             raise AreaError(E_IO) from exc
+        try:
+            os.fsync(fd)
+        except OSError as exc:
+            # The new file is in place, but a power cut could still undo the rename.
+            raise AreaError(E_WRITTEN_NOT_DURABLE) from exc
+
+
+def clean_temporary(target: Area, *, mountinfo: Callable[[], str] = read_mountinfo) -> int:
+    """Remove write_file temporaries left by a power cut. Returns how many."""
+    removed = 0
+    with area_directory(target, mountinfo=mountinfo) as fd:
+        try:
+            names = os.listdir(fd)
+        except OSError as exc:
+            raise AreaError(E_IO) from exc
+        for entry in names:
+            if not _TEMPORARY_RE.fullmatch(entry):
+                continue
+            try:
+                info = os.stat(entry, dir_fd=fd, follow_symlinks=False)
+                if stat.S_ISREG(info.st_mode):
+                    os.unlink(entry, dir_fd=fd)
+                    removed += 1
+            except OSError as exc:
+                raise AreaError(E_IO) from exc
+        if removed:
+            try:
+                os.fsync(fd)
+            except OSError as exc:
+                raise AreaError(E_IO) from exc
+    return removed
 
 
 def read_file(

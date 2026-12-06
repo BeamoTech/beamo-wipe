@@ -93,10 +93,12 @@ class Areas:
     state: Optional[str] = None
     cache: Optional[str] = None
     reasons: tuple[str, ...] = ()
+    # The boot disk's MBR signature (PARTUUID prefix) when the areas are its own.
+    signature: Optional[str] = None
 
     @property
     def usable(self) -> bool:
-        return self.layout == LAYOUT_FULL and bool(self.state and self.cache)
+        return self.layout == LAYOUT_FULL and bool(self.state and self.cache and self.signature)
 
 
 def _text(node: Dict[str, Any], key: str) -> str:
@@ -233,8 +235,20 @@ def resolve(blockdevices: Sequence[Dict[str, Any]], boot_path: Optional[str], *,
     if reasons:
         ours = all(_identity_ok(node, spec, signature) and _shape_ok(node, spec, start_of)
                    for node, spec in ((state, STATE), (cache, CACHE)))
-        return Areas(LAYOUT_DAMAGED if ours else LAYOUT_UNKNOWN, reasons=tuple(reasons))
-    return Areas(LAYOUT_FULL, state=_path(state), cache=_path(cache))
+        if ours:
+            return Areas(LAYOUT_DAMAGED, reasons=tuple(reasons), signature=signature)
+        return Areas(LAYOUT_UNKNOWN, reasons=tuple(reasons))
+    return Areas(LAYOUT_FULL, state=_path(state), cache=_path(cache), signature=signature)
+
+
+def table_signature(blockdevices: Sequence[Dict[str, Any]], boot_path: Optional[str]) -> Optional[str]:
+    """The identified boot disk's MBR signature, from partition 1's PARTUUID."""
+    disk = _find_disk(blockdevices, boot_path) if boot_path else None
+    for child in (disk or {}).get("children") or ():
+        ids = _partuuid_parts(child) if isinstance(child, dict) else None
+        if ids is not None and ids[1] == SYSTEM.number:
+            return ids[0]
+    return None
 
 
 def area_partition(

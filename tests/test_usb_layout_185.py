@@ -93,7 +93,9 @@ def test_markers_fit_the_serial_marker_rule():
 
 def test_full_layout_resolves_to_the_boot_disk_partitions():
     areas = L.resolve([boot_disk(full_layout()), internal_disk()], "/dev/sda")
-    assert areas == L.Areas(L.LAYOUT_FULL, state="/dev/sda2", cache="/dev/sda3")
+    assert areas == L.Areas(L.LAYOUT_FULL, state="/dev/sda2", cache="/dev/sda3", signature=SIG)
+    assert L.table_signature([boot_disk(full_layout())], "/dev/sda") == SIG
+    assert L.table_signature([boot_disk(full_layout())], "/dev/sdz") is None
     assert areas.usable
 
 
