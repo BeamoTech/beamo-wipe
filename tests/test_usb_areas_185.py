@@ -347,6 +347,32 @@ def test_mount_failure_is_reported(tmp_path):
         assert error.value.code == A.E_MOUNT_ERROR
 
 
+@pytest.mark.parametrize(("code", "expected"), [(32, A.E_MOUNT_FAILED), (16, A.E_MOUNT_ERROR)])
+def test_a_failed_mount_that_still_mounted_is_undone(tmp_path, code, expected):
+    """mount can exit non-zero after the kernel mounted (a later step failed)."""
+    target = _target(tmp_path)
+    table = {"text": ""}
+
+    def after(argv):
+        if argv[0] == "mount":
+            table["text"] = mountinfo_row(target.device, str(target.mountpoint))
+        elif argv[0] == "umount":
+            table["text"] = ""
+
+    tools = Tools({"mount": code}, after=after)
+    with pytest.raises(A.AreaError) as error:
+        mount(target, run=tools, mountinfo=lambda: table["text"], block=always)
+    assert error.value.code == expected
+    assert tools.calls[-1] == ["umount", "--", str(target.mountpoint)] and table["text"] == ""
+    # Something else at the mountpoint is never unmounted on the area's behalf.
+    other = Tools({"mount": code}, after=lambda argv: table.update(
+        text=mountinfo_row("/dev/sdb1", str(target.mountpoint))) if argv[0] == "mount" else None)
+    table["text"] = ""
+    with pytest.raises(A.AreaError):
+        mount(target, run=other, mountinfo=lambda: table["text"], block=always)
+    assert [call[0] for call in other.calls] == ["mount"]
+
+
 def test_mountpoint_must_be_a_private_empty_directory(tmp_path):
     target = _target(tmp_path)
     target.mountpoint.parent.mkdir()
@@ -384,9 +410,12 @@ def test_check_is_read_only_and_refuses_a_mounted_area(tmp_path):
     tools = Tools()
     assert A.check(target, run=tools, mountinfo=lambda: "", block=always) is True
     assert tools.calls == [["e2fsck", "-f", "-n", "--", "/dev/sda2"]]
-    assert A.check(target, run=Tools({"e2fsck": 4}), mountinfo=lambda: "", block=always) is False
-    # Only "errors left uncorrected" means damage; an e2fsck that could not run says nothing.
-    for code in (1, 8, 16, 32, 127):
+    # Exit codes are flags: errors left (4), also when e2fsck stopped part way (4|8 = 12),
+    # as e2fsck 1.47 -f -n reports a cleared root or journal inode.
+    for code in (4, 12):
+        assert A.check(target, run=Tools({"e2fsck": code}), mountinfo=lambda: "", block=always) is False
+    # An e2fsck that could not run, or whose run says nothing, never means damage.
+    for code in (1, 2, 8, 16, 32, 127, 4 | 16, 4 | 32, 4 | 128, 12 | 128, 256 + 4, -4):
         with pytest.raises(A.AreaError) as error:
             A.check(target, run=Tools({"e2fsck": code}), mountinfo=lambda: "", block=always)
         assert error.value.code == A.E_CHECK_NOT_RUN
@@ -425,13 +454,14 @@ def test_recreate_damaged_area_runs_exactly_the_format_commands():
     assert set(written) == {"/dev/sda2"}  # never the disk, partition 1 or the cache
 
 
-def test_recreate_of_an_intact_looking_area_needs_a_failed_check():
+@pytest.mark.parametrize("damage", [4, 12])
+def test_recreate_of_an_intact_looking_area_needs_a_failed_check(damage):
     tools = Tools()
     with pytest.raises(A.AreaError) as error:
         recreate(full(), BOOT, A.CACHE, consent(A.CACHE), run=tools, mountinfo=lambda: "", block=always)
     assert error.value.code == A.E_AREA_HEALTHY
     assert tools.calls == [["e2fsck", "-f", "-n", "--", "/dev/sda3"]]
-    corrupt = Tools({"e2fsck": 4, "mount": 32})
+    corrupt = Tools({"e2fsck": damage, "mount": 32})
     with pytest.raises(A.AreaError) as error:
         # The check fails, the area refuses to mount for the journal replay, mkfs
         # runs, and the final verification also fails here.
@@ -507,8 +537,10 @@ def test_a_replay_mount_that_is_not_read_only_is_refused(tmp_path):
     assert not any(call[0] == "mkfs.ext4" for call in tools.calls)
 
 
-def test_a_replay_still_failing_its_check_allows_the_re_create(tmp_path):
-    table, calls, run, kernel = _replay_tools(tmp_path / "cache", clean_after_replay=False)
+@pytest.mark.parametrize("second_check", [4, 12])
+def test_a_replay_still_failing_its_check_allows_the_re_create(tmp_path, second_check):
+    table, calls, run, kernel = _replay_tools(tmp_path / "cache", clean_after_replay=False,
+                                              second_check=second_check)
     assert recreate(full(), BOOT, A.CACHE, consent(A.CACHE), run=run, mountinfo=lambda: table["text"],
                     block=always, mount_root=tmp_path, ext4_options=kernel) == "/dev/sda3"
     assert [call[0] for call in calls] == [
@@ -761,6 +793,23 @@ def test_recreated_file_system_is_what_the_resolver_expects(tmp_path):
     probe = subprocess.run(["blkid", "-p", "-o", "export", str(image)],  # noqa: S603, S607
                            capture_output=True, text=True, check=True).stdout
     assert "TYPE=ext4" in probe and f"LABEL={L.STATE_LABEL}" in probe
+
+
+@pytest.mark.skipif(any(shutil.which(tool) is None for tool in ("mkfs.ext4", "e2fsck", "debugfs")),
+                    reason="needs e2fsprogs")
+def test_real_e2fsck_reports_a_damaged_area_as_failed(tmp_path):
+    """On a regular file: e2fsck -n exits 12 (4|8) for a cleared root inode, which is damage."""
+    image = tmp_path / "state.img"
+    with image.open("xb") as stream:
+        stream.truncate(64 * L.MIB)
+    env = {"PATH": os.environ.get("PATH", "/usr/sbin:/usr/bin:/sbin:/bin"), "LC_ALL": "C",
+           "MKE2FS_CONFIG": "/dev/null"}
+    subprocess.run(A.mkfs_argv(A.STATE, str(image)), check=True, env=env)  # noqa: S603
+    target = A.Area(A.STATE, str(image), tmp_path / "m")
+    assert A.check(target, mountinfo=lambda: "", block=always) is True
+    subprocess.run(["debugfs", "-w", "-R", "clri <2>", str(image)], check=True, env=env,  # noqa: S603, S607
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    assert A.check(target, mountinfo=lambda: "", block=always) is False
 
 
 # --- file I/O on a mounted area ---------------------------------------------------

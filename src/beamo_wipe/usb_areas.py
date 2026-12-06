@@ -77,9 +77,16 @@ SYS_BLOCK = Path("/sys/class/block")
 PROC_EXT4 = Path("/proc/fs/ext4")
 _TOOL_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "MKE2FS_CONFIG": "/dev/null"}
 _TOOL_TIMEOUT_SECONDS = 900
-# The only tool exits that say something about the area itself:
-# e2fsck -n found errors it left uncorrected; mount(8) "mount failure".
+# The only tool exits that say something about the area itself. e2fsck exit
+# codes are flags: 4 means errors were left uncorrected, and e2fsck that stops
+# part way through a damaged file system adds 8 (exit 12). When it cannot run
+# at all it exits before opening the file system, without the 4. Usage,
+# cancel and library errors (16, 32, 128) mean the result says nothing.
 E2FSCK_ERRORS_LEFT = 4
+E2FSCK_NOT_A_RESULT = 16 | 32 | 128
+# mount(8) "mount failure": what a corrupt ext4 gets. It is a general code
+# (a missing module or a read-only device too), so a refused mount alone
+# never formats: the area must also have failed e2fsck -n.
 MOUNT_REFUSED = 32
 
 Runner = Callable[[Sequence[str]], int]
@@ -340,9 +347,11 @@ def check(
 ) -> bool:
     """Read-only file-system check (e2fsck -n) of an unmounted area.
 
-    True when clean, False when e2fsck found errors (exit 4). Any other exit
-    (an operational error, a missing tool, a timeout) says nothing about the
-    area and raises check_not_run, so it can never lead to a re-create.
+    True when clean, False when e2fsck found errors left uncorrected (the 4
+    flag: exit 4, or 12 when it also had to stop part way). Any other exit
+    (an operational error alone, a missing tool, a timeout, a usage error)
+    says nothing about the area and raises check_not_run, so it can never
+    lead to a re-create.
     """
     if not block(target.device):
         raise AreaError(E_NOT_BLOCK_DEVICE)
@@ -351,7 +360,7 @@ def check(
     code = run(["e2fsck", "-f", "-n", "--", target.device])
     if code == 0:
         return True
-    if code == E2FSCK_ERRORS_LEFT:
+    if 0 < code < 256 and code & E2FSCK_ERRORS_LEFT and not code & E2FSCK_NOT_A_RESULT:
         return False
     raise AreaError(E_CHECK_NOT_RUN)
 
@@ -410,9 +419,13 @@ def _mount(
     options = ",".join((*(("ro",) if read_only else ()), *MOUNT_FLAGS, MOUNT_DATA))
     argv = ["mount", "-t", "ext4", "-o", options, "--", target.device, str(target.mountpoint)]
     code = run(argv)
-    if code == MOUNT_REFUSED:
-        raise AreaError(E_MOUNT_FAILED)
     if code != 0:
+        # mount can fail after the kernel already mounted (a later step): undo that.
+        left = _mounted_at(target.mountpoint, parse_mountinfo(mountinfo()))
+        if left is not None and left.source == target.device:
+            run(["umount", "--", str(target.mountpoint)])
+        if code == MOUNT_REFUSED:
+            raise AreaError(E_MOUNT_FAILED)
         raise AreaError(E_MOUNT_ERROR)  # permissions, a missing tool, a timeout: not the area
     entry = _mounted_at(target.mountpoint, parse_mountinfo(mountinfo()))
     kernel = ext4_options(target.device)  # the file system's own state, "ro" or "rw" first
@@ -426,11 +439,11 @@ def mount(
     block: Callable[[str], bool] = is_block_device,
     prepare: Callable[[Path], None] = _prepare_mountpoint,
     live: Callable[[Area], bool] = live_partition_ok,
-    ext4_options: Callable[[str], frozenset[str]] = read_ext4_options,
+    ext4_options: Optional[Callable[[str], frozenset[str]]] = None,
 ) -> Path:
     """Mount one area and prove the mount before anyone writes to it."""
     _mount(target, run=run, mountinfo=mountinfo, block=block, prepare=prepare, live=live,
-           ext4_options=ext4_options, read_only=False)
+           ext4_options=ext4_options or read_ext4_options, read_only=False)
     try:
         clean_temporary(target, mountinfo=mountinfo)
     except AreaError:
@@ -499,7 +512,7 @@ def recreate(
     block: Callable[[str], bool] = is_block_device,
     prepare: Callable[[Path], None] = _prepare_mountpoint,
     live: Callable[[Area], bool] = live_partition_ok,
-    ext4_options: Callable[[str], frozenset[str]] = read_ext4_options,
+    ext4_options: Optional[Callable[[str], frozenset[str]]] = None,
     mount_root: Path = MOUNT_ROOT,
 ) -> str:
     """D185-4: re-create the file system inside one failed area. Returns its device.
@@ -540,7 +553,7 @@ def recreate(
     elif resolved.layout in (L.LAYOUT_FULL, L.LAYOUT_DAMAGED):
         if check(target, run=run, mountinfo=mountinfo, block=block) or _healthy_after_replay(
                 target, run=run, mountinfo=mountinfo, block=block, prepare=prepare, live=live,
-                ext4_options=ext4_options):
+                ext4_options=ext4_options or read_ext4_options):
             raise AreaError(E_AREA_HEALTHY)
     else:
         raise AreaError(E_RECREATE_NOT_ALLOWED)
