@@ -16,6 +16,8 @@ Anonymize=yes
 SendHostname=no
 
 [DHCPv6]
+# systemd 256+ reads this separately from [DHCPv4] and defaults it to yes;
+# 252 (bookworm) shares the [DHCPv4] setting and ignores this key.
 SendHostname=no
 
 [IPv6AcceptRA]

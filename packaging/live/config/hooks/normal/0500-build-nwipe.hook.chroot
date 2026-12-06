@@ -199,14 +199,51 @@ for link in \
 do
   rm -f -- "$link"
 done
-if find /etc/systemd/system /lib/systemd/system -path '*.wants/*' \( \
-    -name 'iwd.service' -o -name 'systemd-networkd*' -o -name 'systemd-resolved*' \
+# No D-Bus request may start one either: their bus activation files go, so
+# only systemctl (an install journey) can start them.
+for name in net.connman.iwd org.freedesktop.network1 org.freedesktop.resolve1; do
+  rm -f -- "/usr/share/dbus-1/system-services/${name}.service"
+done
+# usbmuxd (iPhone tethering): Debian's udev rule starts it as soon as an
+# iPhone is plugged in, which may also show the phone's "Trust This
+# Computer?" prompt in the middle of a wipe. Only a journey may start it, so
+# each such rule is masked by an empty override of the same name.
+mkdir -p /etc/udev/rules.d
+for rule in /lib/udev/rules.d/*usbmuxd* /usr/lib/udev/rules.d/*usbmuxd*; do
+  [ -e "$rule" ] || continue
+  ln -sfn /dev/null "/etc/udev/rules.d/${rule##*/}"
+done
+if find /etc/systemd/system /lib/systemd/system /usr/lib/systemd/system \
+    \( -path '*.wants/*' -o -path '*.requires/*' \) \( \
+    -name 'iwd*' -o -name 'systemd-networkd*' -o -name 'systemd-resolved*' \
     -o -name 'systemd-network-generator*' -o -name 'NetworkManager*' \
     -o -name 'wpa_supplicant*' -o -name 'nftables*' -o -name 'systemd-timesyncd*' \
-  \) -print | grep -q .; then
+    -o -name 'usbmuxd*' \
+  \) -print 2>/dev/null | grep -q .; then
   echo "ERROR: a network service is still enabled at boot" >&2
   exit 1
 fi
+for name in net.connman.iwd org.freedesktop.network1 org.freedesktop.resolve1; do
+  if [ -e "/usr/share/dbus-1/system-services/${name}.service" ]; then
+    echo "ERROR: D-Bus can still start a network service ($name)" >&2
+    exit 1
+  fi
+done
+for alias in dbus-net.connman.iwd.service dbus-org.freedesktop.network1.service \
+  dbus-org.freedesktop.resolve1.service
+do
+  if [ -e "/etc/systemd/system/${alias}" ] || [ -L "/etc/systemd/system/${alias}" ]; then
+    echo "ERROR: D-Bus alias $alias still exists" >&2
+    exit 1
+  fi
+done
+for rule in /lib/udev/rules.d/*usbmuxd* /usr/lib/udev/rules.d/*usbmuxd*; do
+  [ -e "$rule" ] || continue
+  if [ "$(readlink "/etc/udev/rules.d/${rule##*/}")" != /dev/null ]; then
+    echo "ERROR: a udev rule can still start usbmuxd (${rule##*/})" >&2
+    exit 1
+  fi
+done
 # D187-4: the downloader's own account is the only identity the firewall
 # lets connect out (with DHCP and DNS for it). It owns no files.
 if ! getent passwd beamo-dl >/dev/null; then

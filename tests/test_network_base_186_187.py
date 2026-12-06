@@ -242,9 +242,71 @@ def test_clock_floor_never_writes_the_firmware_clock():
 def test_kiosk_reports_the_firewall_and_network_state():
     text = KIOSK.read_text(encoding="utf-8")
     assert "systemctl is-active --quiet beamo-wipe-firewall.service" in text
-    assert "systemctl is-active --quiet iwd.service systemd-networkd.service systemd-resolved.service" in text
     for marker in ("BEAMO_WIPE_FIREWALL_ACTIVE", "BEAMO_WIPE_NETWORK_RUNNING", "BEAMO_WIPE_NETWORK_OFF"):
         assert marker in text
+    # Only network-state's exact OFF answer reports OFF; no answer is RUNNING.
+    block = text.split('network_marker="$(timeout 5 /usr/lib/beamo-wipe/net/network-state', 1)[1]
+    block = block.split("esac", 1)[0]
+    assert "BEAMO_WIPE_NETWORK_OFF) printf '%s\\n' BEAMO_WIPE_NETWORK_OFF" in block
+    assert "*) printf '%s\\n' BEAMO_WIPE_NETWORK_RUNNING" in block
+
+
+NETWORK_STATE = CHROOT / "usr/lib/beamo-wipe/net/network-state"
+STATE_UNITS = ("iwd.service", "systemd-networkd.service", "systemd-networkd.socket",
+               "systemd-resolved.service", "usbmuxd.service", "wpa_supplicant.service",
+               "NetworkManager.service", "systemd-timesyncd.service")
+
+
+def _network_state(tmp_path: Path, states: dict[str, str], *, fail: bool = False) -> str:
+    """Run network-state with a fake systemctl answering ActiveState per unit."""
+    fake = tmp_path / "bin"
+    fake.mkdir(exist_ok=True)
+    table = "\n".join(f'  "{unit}") echo {state} ;;' for unit, state in states.items())
+    (fake / "systemctl").write_text(
+        "#!/bin/sh\n" + ("exit 1\n" if fail else "")
+        + 'for unit; do :; done\ncase "$unit" in\n' + table + "\n  *) echo inactive ;;\nesac\n",
+        encoding="ascii")
+    (fake / "systemctl").chmod(0o755)
+    env = {"PATH": f"{fake}:/usr/bin:/bin"}
+    return subprocess.run(["/bin/sh", str(NETWORK_STATE)], capture_output=True, text=True,  # noqa: S603
+                          env=env, check=True).stdout.strip()
+
+
+@pytest.mark.skipif(not Path("/bin/sh").exists(), reason="needs sh")
+def test_network_is_off_only_when_every_unit_is_inactive_or_failed(tmp_path):
+    assert _network_state(tmp_path, {}) == "BEAMO_WIPE_NETWORK_OFF"
+    assert _network_state(tmp_path, {"iwd.service": "failed"}) == "BEAMO_WIPE_NETWORK_OFF"
+    for unit in STATE_UNITS:
+        for state in ("active", "activating", "reloading", "deactivating", "", "garbage"):
+            assert _network_state(tmp_path, {unit: state}) == "BEAMO_WIPE_NETWORK_RUNNING", (unit, state)
+    # systemctl itself failing is never "off".
+    assert _network_state(tmp_path, {}, fail=True) == "BEAMO_WIPE_NETWORK_RUNNING"
+
+
+def test_network_state_covers_every_network_unit():
+    text = NETWORK_STATE.read_text(encoding="utf-8")
+    for unit in STATE_UNITS:
+        assert unit in text
+    assert "systemctl show --property=ActiveState --value" in text
+    assert "is-active" not in text  # is-active calls an activating unit inactive
+
+
+def test_no_bus_request_or_plugged_in_phone_starts_a_network_service():
+    hook = HOOK.read_text(encoding="utf-8")
+    for name in ("net.connman.iwd", "org.freedesktop.network1", "org.freedesktop.resolve1"):
+        assert name in hook.split("for name in", 1)[1].split("done", 1)[0]
+    assert 'rm -f -- "/usr/share/dbus-1/system-services/${name}.service"' in hook
+    assert 'echo "ERROR: D-Bus can still start a network service ($name)"' in hook
+    assert 'echo "ERROR: D-Bus alias $alias still exists"' in hook
+    # Debian's usbmuxd udev rule (SYSTEMD_WANTS) is masked by a /dev/null override.
+    assert 'ln -sfn /dev/null "/etc/udev/rules.d/${rule##*/}"' in hook
+    assert 'echo "ERROR: a udev rule can still start usbmuxd (${rule##*/})"' in hook
+    check = hook.split('echo "ERROR: a network service is still enabled at boot"', 1)[0].rsplit("if find", 1)[1]
+    assert "-path '*.requires/*'" in check and "-name 'usbmuxd*'" in check and "-name 'iwd*'" in check
+
+
+def test_firewall_lets_nothing_redirect_this_computer():
+    assert not any("nd-redirect" in line for line in _chain("input"))
 
 
 def _require(tmp_path: Path, lines: list[str]) -> subprocess.CompletedProcess[str]:

@@ -64,11 +64,13 @@ if [ -c /dev/ttyS0 ]; then
   if systemctl is-active --quiet beamo-wipe-firewall.service 2>/dev/null; then
     printf '%s\n' BEAMO_WIPE_FIREWALL_ACTIVE >/dev/ttyS0 2>/dev/null || true
   fi
-  if systemctl is-active --quiet iwd.service systemd-networkd.service systemd-resolved.service 2>/dev/null; then
-    printf '%s\n' BEAMO_WIPE_NETWORK_RUNNING >/dev/ttyS0 2>/dev/null || true
-  else
-    printf '%s\n' BEAMO_WIPE_NETWORK_OFF >/dev/ttyS0 2>/dev/null || true
-  fi
+  # network-state says OFF only when every network unit is inactive or
+  # failed; anything else, or no answer, counts as running.
+  network_marker="$(timeout 5 /usr/lib/beamo-wipe/net/network-state 2>/dev/null || true)"
+  case "$network_marker" in
+    BEAMO_WIPE_NETWORK_OFF) printf '%s\n' BEAMO_WIPE_NETWORK_OFF >/dev/ttyS0 2>/dev/null || true ;;
+    *) printf '%s\n' BEAMO_WIPE_NETWORK_RUNNING >/dev/ttyS0 2>/dev/null || true ;;
+  esac
   if [ "$UI_MODE" = accessible ]; then
     printf '%s\n' BEAMO_WIPE_UI_MODE=accessible >/dev/ttyS0 2>/dev/null || true
   fi

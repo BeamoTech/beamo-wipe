@@ -60,10 +60,12 @@ Wi-Fi firmware of the main laptop vendors (`firmware-iwlwifi`,
 `firmware-realtek`, `firmware-mediatek`, `firmware-atheros`,
 `firmware-brcm80211`; some of these packages also carry Bluetooth chip
 files) and Debian's `iwd`, `systemd-networkd`, `systemd-resolved`,
-`nftables` and `usbmuxd`. None of them starts at boot, a firewall that
-blocks every incoming connection is loaded first, and there is no Bluetooth
-or modem software. Debian's general `firmware-misc-nonfree` package also
-carries a few files for older or embedded Wi-Fi, Bluetooth and modem chips. The graphics and misc firmware come from Debian's
+`nftables` and `usbmuxd`. None of them starts at boot or when a phone is
+plugged in, a firewall that blocks every incoming connection is loaded
+first, and there is no Bluetooth or modem software. Debian's general
+`firmware-misc-nonfree` package also carries a few files for older or
+embedded Wi-Fi, Bluetooth and modem chips. The graphics and misc firmware
+come from Debian's
 `bookworm-backports`; the Debian-signed Linux 6.12 kernel is Debian 12's own
 LTS-maintained `linux-image-6.12-amd64` from `bookworm-security`; everything
 else is Debian 12 (bookworm).
