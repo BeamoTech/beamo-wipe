@@ -59,10 +59,10 @@ console-setup
 # Console keymaps for loadkeys (kbd ships none). Without them the text-console
 # guide and recovery menu stay US QWERTY whatever layout the owner chooses.
 console-data
-# Hardware support (non-free-firmware). Only what makes screens and audio
-# work on more PCs; no Wi-Fi or Bluetooth firmware package (misc-nonfree
-# still carries a few old radio chip files; nothing here connects). Graphics and
-# misc firmware come from bookworm-backports to match the 6.12 kernel
+# Hardware support (non-free-firmware). Graphics, audio and, for the
+# install journeys only (Notion Ref 186, D186-3), Wi-Fi radios of the main
+# laptop vendors. No Bluetooth stack. Graphics, Wi-Fi and misc firmware come
+# from bookworm-backports to match the 6.12 kernel
 # (config/archives/backports.pref.chroot); SOF and microcode from bookworm.
 firmware-amd-graphics
 firmware-intel-graphics
@@ -75,6 +75,20 @@ firmware-intel-misc
 firmware-sof-signed
 firmware-intel-sound
 firmware-cirrus
+# Wi-Fi firmware (D186-3): Intel, Realtek, MediaTek, Qualcomm Atheros, Broadcom.
+firmware-iwlwifi
+firmware-realtek
+firmware-mediatek
+firmware-atheros
+firmware-brcm80211
+# Network for the install journeys only (Notion Refs 186 and 187). Nothing
+# here starts at boot: iwd, systemd-networkd and systemd-resolved run only
+# when an install journey asks, and only behind the Beamo firewall (nftables).
+# usbmuxd lets an iPhone share its connection over USB (D186-2).
+iwd
+systemd-resolved
+nftables
+usbmuxd
 # CPU microcode, loaded early by the initramfs.
 intel-microcode
 amd64-microcode

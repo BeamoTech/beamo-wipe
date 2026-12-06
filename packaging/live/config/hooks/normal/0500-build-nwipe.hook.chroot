@@ -22,6 +22,34 @@ run_logged() {
   return "$rc"
 }
 
+# Name resolution (Notion Refs 186/187). Installing systemd-resolved
+# (package-lists/beamo.list.chroot) points /etc/resolv.conf at resolved's
+# stub and keeps the file it replaced as /etc/.resolv.conf.systemd-resolved.bak
+# (its postinst). resolved never runs in this build chroot, so every download
+# below would fail to resolve a name.
+RESOLVED_STUB=../run/systemd/resolve/stub-resolv.conf
+# Give this hook back live-build's copy of the build host's resolver ($1: /etc).
+build_resolver() {
+  if [ "$(readlink "$1/resolv.conf" 2>/dev/null || true)" = "$RESOLVED_STUB" ]; then
+    if [ ! -f "$1/.resolv.conf.systemd-resolved.bak" ]; then
+      echo "ERROR: systemd-resolved replaced /etc/resolv.conf and kept no build resolver" >&2
+      return 1
+    fi
+    rm -f -- "$1/resolv.conf"
+    mv -- "$1/.resolv.conf.systemd-resolved.bak" "$1/resolv.conf"
+  fi
+}
+# The image uses Debian's systemd-resolved layout: /etc/resolv.conf is
+# resolved's stub, which exists only while an install journey runs resolved,
+# so no name resolves at boot. After the hooks, live-build (1:20230502,
+# chroot_resolv remove) moves /etc/resolv.conf.orig over the build resolver
+# and keeps a symlink a symlink. The build host's resolver never ships.
+shipped_resolver() {
+  rm -f -- "$1/.resolv.conf.systemd-resolved.bak" "$1/resolv.conf.orig"
+  ln -s -- "$RESOLVED_STUB" "$1/resolv.conf.orig"
+}
+build_resolver /etc
+
 run_logged "$WORKDIR/apt-update.log" apt-get update -o Acquire::Retries=3 || {
   echo "Next: check mirror https://deb.debian.org and retry the build." >&2
   exit 1
@@ -170,9 +198,110 @@ fi
 # owned directly by the systemd kiosk service, never an autologin shell.
 # live-build's chroot is not PID 1, so `systemctl mask` is often a no-op.
 # Write the mask units as symlinks; keep systemctl as a best-effort extra.
+# There is no NTP (Notion Ref 187, D187-1): timesyncd stays masked.
 systemctl mask NetworkManager.service wpa_supplicant.service \
-  systemd-networkd.service systemd-networkd.socket systemd-timesyncd.service \
+  systemd-timesyncd.service \
   ssh.service ssh.socket sshd.service sshd.socket || true
+for unit in NetworkManager.service wpa_supplicant.service \
+  systemd-timesyncd.service nftables.service
+do
+  ln -sfn /dev/null "/etc/systemd/system/${unit}"
+done
+# Notion Refs 186 and 187: the install journeys' network (iwd,
+# systemd-networkd, systemd-resolved). Debian enables these when they are
+# installed. Nothing network-facing may start at boot (D186-5): only an
+# install journey starts them, and each requires the Beamo firewall
+# (includes.chroot/etc/systemd/system/*.service.d/beamo-firewall.conf).
+# The D-Bus aliases go too, so no bus request can start one.
+for link in \
+  /etc/systemd/system/multi-user.target.wants/iwd.service \
+  /etc/systemd/system/dbus-net.connman.iwd.service \
+  /etc/systemd/system/multi-user.target.wants/systemd-networkd.service \
+  /etc/systemd/system/sockets.target.wants/systemd-networkd.socket \
+  /etc/systemd/system/network-online.target.wants/systemd-networkd-wait-online.service \
+  /etc/systemd/system/sysinit.target.wants/systemd-network-generator.service \
+  /etc/systemd/system/dbus-org.freedesktop.network1.service \
+  /etc/systemd/system/sysinit.target.wants/systemd-resolved.service \
+  /etc/systemd/system/multi-user.target.wants/systemd-resolved.service \
+  /etc/systemd/system/dbus-org.freedesktop.resolve1.service
+do
+  rm -f -- "$link"
+done
+# No D-Bus request may start one either: their bus activation files go, so
+# only systemctl (an install journey) can start them. timesyncd is masked
+# too; its activation file goes as well.
+for name in net.connman.iwd org.freedesktop.network1 org.freedesktop.resolve1 \
+  org.freedesktop.timesync1
+do
+  rm -f -- "/usr/share/dbus-1/system-services/${name}.service"
+done
+# usbmuxd (iPhone tethering): Debian's udev rule starts it as soon as an
+# iPhone is plugged in, which may also show the phone's "Trust This
+# Computer?" prompt in the middle of a wipe. Only a journey may start it.
+# The rest of the rule (the usbmux device owner, the USB configuration reset
+# and the clean-up on unplug) is what usbmuxd needs once a journey starts
+# it, so each rule is overridden by a copy without its SYSTEMD_WANTS.
+mkdir -p /etc/udev/rules.d
+for rule in /lib/udev/rules.d/*usbmuxd* /usr/lib/udev/rules.d/*usbmuxd*; do
+  [ -e "$rule" ] || continue
+  override="/etc/udev/rules.d/${rule##*/}"
+  rm -f -- "$override"
+  sed -e 's/,[[:space:]]*ENV{SYSTEMD_WANTS}[+]*=[[:space:]]*"[^"]*"//g' -- "$rule" > "$override"
+  chmod 0644 "$override"
+done
+if find /etc/systemd/system /lib/systemd/system /usr/lib/systemd/system \
+    \( -path '*.wants/*' -o -path '*.requires/*' \) \( \
+    -name 'iwd*' -o -name 'systemd-networkd*' -o -name 'systemd-resolved*' \
+    -o -name 'systemd-network-generator*' -o -name 'NetworkManager*' \
+    -o -name 'wpa_supplicant*' -o -name 'nftables*' -o -name 'systemd-timesyncd*' \
+    -o -name 'usbmuxd*' \
+  \) -print 2>/dev/null | grep -q .; then
+  echo "ERROR: a network service is still enabled at boot" >&2
+  exit 1
+fi
+for name in net.connman.iwd org.freedesktop.network1 org.freedesktop.resolve1 \
+  org.freedesktop.timesync1
+do
+  if [ -e "/usr/share/dbus-1/system-services/${name}.service" ]; then
+    echo "ERROR: D-Bus can still start a network service ($name)" >&2
+    exit 1
+  fi
+done
+for alias in dbus-net.connman.iwd.service dbus-org.freedesktop.network1.service \
+  dbus-org.freedesktop.resolve1.service
+do
+  if [ -e "/etc/systemd/system/${alias}" ] || [ -L "/etc/systemd/system/${alias}" ]; then
+    echo "ERROR: D-Bus alias $alias still exists" >&2
+    exit 1
+  fi
+done
+for rule in /lib/udev/rules.d/*usbmuxd* /usr/lib/udev/rules.d/*usbmuxd*; do
+  [ -e "$rule" ] || continue
+  override="/etc/udev/rules.d/${rule##*/}"
+  if [ -L "$override" ] || [ ! -f "$override" ] \
+    || grep -Eq 'SYSTEMD_WANTS|usbmuxd\.service|systemctl' "$override"; then
+    echo "ERROR: a udev rule can still start usbmuxd (${rule##*/})" >&2
+    exit 1
+  fi
+done
+# D187-4: the downloader's own account is the only identity the firewall
+# lets connect out (with DHCP and DNS for it). It owns no files.
+if ! getent passwd beamo-dl >/dev/null; then
+  useradd --system --user-group --no-create-home --home-dir /nonexistent \
+    --shell /usr/sbin/nologin beamo-dl
+fi
+for account in beamo-dl systemd-network systemd-resolve; do
+  if ! getent passwd "$account" >/dev/null; then
+    echo "ERROR: firewall account $account is missing" >&2
+    exit 1
+  fi
+done
+# The firewall and the clock floor run at every boot, before any network
+# service could start.
+mkdir -p /etc/systemd/system/sysinit.target.wants
+for unit in beamo-wipe-firewall.service beamo-wipe-clock-floor.service; do
+  ln -sfn "/etc/systemd/system/${unit}" "/etc/systemd/system/sysinit.target.wants/${unit}"
+done
 for tty in tty1 tty2 tty3 tty4 tty5 tty6; do
   ln -sfn /dev/null "/etc/systemd/system/getty@${tty}.service"
   systemctl mask "getty@${tty}.service" || true
@@ -208,6 +337,7 @@ ln -sfn /dev/null /etc/systemd/system/ctrl-alt-del.target
 systemctl mask ctrl-alt-del.target || true
 chmod 755 /usr/local/bin/beamo-wipe
 chmod 755 /usr/local/sbin/beamo-wipe-kiosk
+chmod 755 /usr/local/sbin/beamo-wipe-clock-floor
 mkdir -p /etc/systemd/system/multi-user.target.wants
 ln -sfn /etc/systemd/system/beamo-wipe-kiosk.service \
   /etc/systemd/system/multi-user.target.wants/beamo-wipe-kiosk.service
@@ -215,6 +345,12 @@ ln -sfn /etc/systemd/system/beamo-wipe-kiosk.service \
 # a macOS bind mount can otherwise preserve host UID/GID values in the chroot.
 chown -R root:root /usr/lib/beamo-wipe /usr/local/bin/beamo-wipe \
   /usr/local/sbin/beamo-wipe-kiosk /etc/systemd/system/beamo-wipe-kiosk.service \
+  /usr/local/sbin/beamo-wipe-clock-floor \
+  /etc/systemd/system/beamo-wipe-firewall.service \
+  /etc/systemd/system/beamo-wipe-clock-floor.service \
+  /etc/systemd/system/iwd.service.d /etc/systemd/system/systemd-networkd.service.d \
+  /etc/systemd/system/systemd-resolved.service.d \
+  /etc/iwd/main.conf /etc/systemd/network /etc/systemd/resolved.conf.d \
   /etc/systemd/logind.conf.d/beamo-kiosk.conf \
   /etc/systemd/sleep.conf.d/beamo-kiosk.conf \
   /etc/systemd/system.conf.d/beamo-kiosk.conf \
@@ -225,16 +361,29 @@ chmod 0644 /etc/systemd/logind.conf.d/beamo-kiosk.conf \
   /etc/systemd/sleep.conf.d/beamo-kiosk.conf \
   /etc/systemd/system.conf.d/beamo-kiosk.conf \
   /etc/sysctl.d/90-beamo-kiosk.conf \
-  /etc/X11/xorg.conf.d/10-beamo.conf /etc/X11/beamo-safe-video.conf
+  /etc/X11/xorg.conf.d/10-beamo.conf /etc/X11/beamo-safe-video.conf \
+  /etc/systemd/system/beamo-wipe-firewall.service \
+  /etc/systemd/system/beamo-wipe-clock-floor.service \
+  /etc/systemd/system/iwd.service.d/beamo-firewall.conf \
+  /etc/systemd/system/systemd-networkd.service.d/beamo-firewall.conf \
+  /etc/systemd/system/systemd-resolved.service.d/beamo-firewall.conf \
+  /etc/iwd/main.conf /etc/systemd/resolved.conf.d/beamo.conf \
+  /etc/systemd/network/80-beamo-wifi.network \
+  /etc/systemd/network/81-beamo-wired.network \
+  /etc/systemd/network/80-beamo-wired.link
 find /usr/lib/beamo-wipe /usr/share/beamo-wipe /usr/share/doc/beamo-wipe \
   -type d -exec chmod 0755 {} +
 find /usr/lib/beamo-wipe /usr/share/beamo-wipe /usr/share/doc/beamo-wipe \
   -type f -exec chmod 0644 {} +
 chmod 0755 /usr/lib/beamo-wipe/nwipe /usr/local/bin/beamo-wipe \
-  /usr/local/sbin/beamo-wipe-kiosk
+  /usr/local/sbin/beamo-wipe-kiosk /usr/local/sbin/beamo-wipe-clock-floor \
+  /usr/lib/beamo-wipe/net/network-state
 if find /usr/lib/beamo-wipe /usr/local/bin/beamo-wipe \
   /usr/local/sbin/beamo-wipe-kiosk /usr/share/beamo-wipe \
   \( ! -user root -o ! -group root -o -perm /022 \) -print | grep -q .; then
   echo "ERROR: writable or non-root-owned boot asset" >&2
   exit 1
 fi
+
+# Last: nothing after this downloads anything (see build_resolver above).
+shipped_resolver /etc

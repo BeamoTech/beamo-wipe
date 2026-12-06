@@ -1,0 +1,24 @@
+# Notion Ref 186: Ethernet and phone tethering over USB (D186-2): Android
+# (RNDIS, CDC NCM/ECM) and iPhone (ipheth) appear as Ethernet links.
+[Match]
+Type=ether
+Kind=!*
+
+[Network]
+DHCP=yes
+IPv6AcceptRA=yes
+LinkLocalAddressing=ipv6
+LLMNR=no
+MulticastDNS=no
+
+[DHCPv4]
+Anonymize=yes
+SendHostname=no
+
+[DHCPv6]
+# systemd 256+ reads this separately from [DHCPv4] and defaults it to yes;
+# 252 (bookworm) shares the [DHCPv4] setting and ignores this key.
+SendHostname=no
+
+[IPv6AcceptRA]
+UseDNS=yes

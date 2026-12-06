@@ -526,6 +526,70 @@ def test_an_unreadable_mount_table_never_reads_as_nothing_mounted(tmp_path):
     assert A._device_mounted("/dev/sda3", entries) and A._device_mounted("/dev/sdb1", entries)
 
 
+@pytest.mark.parametrize("char", ["\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x1f", "\x85", " ", "\r"])
+def test_only_a_newline_ends_a_mount_table_row(char):
+    """The kernel escapes only space, tab, newline and backslash in a mountpoint."""
+    row = f"30 1 8:3 / /media/a{char}b rw,nosuid - ext4 /dev/sda3 rw"
+    (entry,) = A.parse_mountinfo(row + "\n")
+    assert entry.source == "/dev/sda3" and entry.mountpoint == f"/media/a{char}b"
+    assert A._device_mounted("/dev/sda3", A.parse_mountinfo(row))
+    # The same character in the source of another row never shifts its fields.
+    other = f"31 1 8:1 / /x rw - ext4 /dev/sdb1{char}x rw"
+    (entry,) = A.parse_mountinfo(other)
+    assert entry.mountpoint == "/x" and entry.source == f"/dev/sdb1{char}x"
+
+
+def _unreadable_after(calls: int):
+    """A mount table that reads normally ``calls`` times, then cannot be read."""
+    state = {"n": 0}
+
+    def read():
+        state["n"] += 1
+        if state["n"] > calls:
+            raise A.AreaError(A.E_MOUNT_TABLE_UNREADABLE)
+        return ""
+
+    return read
+
+
+def test_a_mount_whose_table_cannot_be_read_afterwards_is_undone(tmp_path):
+    target = _target(tmp_path)
+    tools = Tools()
+    with pytest.raises(A.AreaError) as error:
+        mount(target, run=tools, mountinfo=_unreadable_after(1), block=always)
+    assert error.value.code == A.E_MOUNT_TABLE_UNREADABLE
+    assert [call[0] for call in tools.calls] == ["mount", "umount"]
+    # A failed mount whose table then cannot be read: undone too, and a mount error.
+    failed = Tools({"mount": 32})
+    with pytest.raises(A.AreaError) as error:
+        mount(target, run=failed, mountinfo=_unreadable_after(1), block=always)
+    assert error.value.code == A.E_MOUNT_ERROR
+    assert [call[0] for call in failed.calls] == ["mount", "umount"]
+
+
+@pytest.mark.parametrize("readable", [0, 1, 2, 3])
+def test_recreate_never_formats_when_the_mount_table_cannot_be_read(tmp_path, readable):
+    tools = Tools({"e2fsck": 4, "mount": 32})
+    with pytest.raises(A.AreaError):
+        recreate(full(), BOOT, A.CACHE, consent(A.CACHE), run=tools, mountinfo=_unreadable_after(readable),
+                 block=always, mount_root=tmp_path)
+    assert not any(call[0] == "mkfs.ext4" for call in tools.calls)
+
+
+def test_a_refused_replay_mount_then_a_check_that_cannot_run_never_formats():
+    answers = iter([4, 8])  # damage first, then e2fsck could not run
+    tools = Tools({"mount": 32})
+
+    def run(argv):
+        code = tools(argv)
+        return next(answers) if list(argv)[0] == "e2fsck" else code
+
+    with pytest.raises(A.AreaError) as error:
+        recreate(full(), BOOT, A.CACHE, consent(A.CACHE), run=run, mountinfo=lambda: "", block=always)
+    assert error.value.code == A.E_CHECK_NOT_RUN
+    assert [call[0] for call in tools.calls] == ["e2fsck", "mount", "e2fsck"]
+
+
 def _replay_tools(mountpoint: Path, *, clean_after_replay: bool, second_check: int = 4):
     """Fake tools: e2fsck -n fails until a mount has replayed the journal.
 

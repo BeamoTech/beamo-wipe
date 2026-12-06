@@ -1,0 +1,11 @@
+# Notion Ref 187, D187-3: wired and tethered links use a random hardware
+# address, so the computer's own address is never sent. Names follow
+# Debian's default policy.
+[Match]
+Type=ether
+Kind=!*
+
+[Link]
+NamePolicy=keep kernel database onboard slot path
+AlternativeNamesPolicy=database onboard slot path
+MACAddressPolicy=random

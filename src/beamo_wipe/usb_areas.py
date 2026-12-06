@@ -240,11 +240,15 @@ def _unescape(value: str) -> str:
 def parse_mountinfo(text: str) -> List[MountEntry]:
     """Mount rows in table order; malformed rows are skipped."""
     entries: List[MountEntry] = []
-    for line in (text or "").splitlines():
+    # The kernel escapes only space, tab, newline and backslash in a path, so
+    # only "\n" ends a row and only " " separates fields. str.splitlines() and
+    # str.split() would also break on \x0b, \x0c, \x1c-\x1f, \x85, U+2028 ...
+    for line in (text or "").split("\n"):
         if " - " not in line:
             continue
         left, right = line.split(" - ", 1)
-        fields, tail = left.split(), right.split()
+        fields = [field for field in left.split(" ") if field]
+        tail = [field for field in right.split(" ") if field]
         if len(fields) < 6 or len(tail) < 2:
             continue
         major, sep, minor = fields[2].partition(":")
@@ -439,15 +443,24 @@ def _mount(
         # mount can exit non-zero (even 32) after the kernel already mounted,
         # when a later step fails. Then the kernel accepted the file system (and
         # replayed its journal), so this is never "refused": undo the mount and
-        # report a mount error, which stops a re-create.
-        left = _mounted_at(target.mountpoint, parse_mountinfo(mountinfo()))
+        # report a mount error, which stops a re-create. The mountpoint was
+        # checked empty and unmounted above, so anything there now is this mount.
+        try:
+            left = _mounted_at(target.mountpoint, parse_mountinfo(mountinfo()))
+        except AreaError:
+            run(["umount", "--", str(target.mountpoint)])  # may not be mounted: harmless
+            raise AreaError(E_MOUNT_ERROR) from None
         if left is not None and left.source == target.device:
             run(["umount", "--", str(target.mountpoint)])
             raise AreaError(E_MOUNT_ERROR)
         if code == MOUNT_REFUSED:
             raise AreaError(E_MOUNT_FAILED)
         raise AreaError(E_MOUNT_ERROR)  # permissions, a missing tool, a timeout: not the area
-    entry = _mounted_at(target.mountpoint, parse_mountinfo(mountinfo()))
+    try:
+        entry = _mounted_at(target.mountpoint, parse_mountinfo(mountinfo()))
+    except AreaError:
+        run(["umount", "--", str(target.mountpoint)])  # never leave an unproven mount behind
+        raise
     kernel = ext4_options(target.device)  # the file system's own state, "ro" or "rw" first
     if not _verified(entry, target) or MOUNT_DATA not in kernel or (read_only and "ro" not in kernel):
         run(["umount", "--", str(target.mountpoint)])

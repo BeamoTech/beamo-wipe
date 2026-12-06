@@ -10627,3 +10627,14 @@ another very thorough and comprehensive pass of this." Repo
     `RestrictAddressFamilies=AF_UNIX`, so Wi-Fi and downloads need a
     separate network helper service outside the kiosk, reached over
     AF_UNIX. Keep the kiosk itself offline.
+  - Refs 186/187 part A: built on branch
+    `feat/ref186-187-network-base-20261204`, stacked on Ref 185 part 2.
+    - Packages, unit hardening, firewall, clock floor, iwd and networkd
+      configuration, kiosk markers and the QEMU `require_network_off_marker`.
+    - Tests: `tests/test_network_base_186_187.py`, including a real
+      `nft -c` in a user namespace. These tests pass in WSL.
+    - Not yet proven: that the bookworm-backports firmware package names
+      (`firmware-mediatek` and the others) install. This needs the hosted
+      ISO build.
+    - Part B is not started: the Connect screen, network start and stop
+      from an install journey, and an HTTPS clock check.

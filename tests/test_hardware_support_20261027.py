@@ -22,8 +22,13 @@ FIRMWARE = (
     "firmware-misc-nonfree", "firmware-intel-misc", "firmware-sof-signed",
     "firmware-intel-sound", "firmware-cirrus", "intel-microcode", "amd64-microcode",
 )
-RADIO = ("firmware-iwlwifi", "firmware-atheros", "firmware-brcm80211", "firmware-realtek",
-         "firmware-mediatek", "firmware-libertas", "firmware-linux-nonfree", "firmware-linux")
+# Notion Ref 186 (D186-3): Wi-Fi firmware for the main laptop vendors, used
+# only by an install journey; nothing network-facing starts at boot.
+WIFI = ("firmware-iwlwifi", "firmware-atheros", "firmware-brcm80211", "firmware-realtek",
+        "firmware-mediatek")
+# Catch-all firmware, old radios and any Bluetooth stack stay out.
+NOT_SHIPPED = ("firmware-libertas", "firmware-linux-nonfree", "firmware-linux",
+               "bluez", "bluetooth", "modemmanager", "network-manager", "wpasupplicant")
 
 
 def _packages() -> set[str]:
@@ -57,9 +62,11 @@ def test_kernel_is_debian_12_lts_6_12_not_the_stalled_backport():
                 if ln.strip().startswith("--linux-flavours")]
 
 
-def test_no_radio_or_catch_all_firmware():
+def test_only_the_decided_wifi_firmware_and_no_catch_all():
     packages = _packages()
-    for name in RADIO:
+    for name in WIFI:
+        assert name in packages, name
+    for name in NOT_SHIPPED:
         assert name not in packages, name
     # live-build's automatic firmware selection would pull every blob, Wi-Fi included.
     assert _lb_option("firmware-chroot") == "false"
@@ -164,8 +171,11 @@ def test_qemu_gate_inspects_kernel_firmware_and_every_offered_keymap():
     assert "for layout in keyboard.LAYOUTS.values():" in source
     assert '"$SQUASH_MOUNT/usr/share/X11/xkb/symbols/$xkb_layout"' in source
     assert '-name "${console_map}.kmap.gz"' in source
-    for name in RADIO[:6]:
+    # Required Wi-Fi firmware (D186-3) and refused catch-all firmware and radio stacks.
+    for name in (*WIFI, "firmware-libertas", "firmware-linux-nonfree", "firmware-linux", "bluez",
+                 "modemmanager", "network-manager", "wpasupplicant"):
         assert name in source, name
+    assert "catch-all firmware or radio stack present in ISO" in source
 
 
 def test_amd_early_microcode_does_not_depend_on_the_build_cpu():

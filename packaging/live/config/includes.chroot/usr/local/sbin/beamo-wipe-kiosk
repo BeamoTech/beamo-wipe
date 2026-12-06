@@ -59,6 +59,18 @@ if [ -c /dev/ttyS0 ]; then
     BEAMO_WIPE_USB_LAYOUT_FULL|BEAMO_WIPE_USB_LAYOUT_SYSTEM|BEAMO_WIPE_USB_LAYOUT_DAMAGED|BEAMO_WIPE_USB_LAYOUT_UNKNOWN)
       printf '%s\n' "$layout_marker" >/dev/ttyS0 2>/dev/null || true ;;
   esac
+  # Refs 186/187: the firewall loaded at boot, and no network service runs
+  # unless an install journey started it (D186-5).
+  if systemctl is-active --quiet beamo-wipe-firewall.service 2>/dev/null; then
+    printf '%s\n' BEAMO_WIPE_FIREWALL_ACTIVE >/dev/ttyS0 2>/dev/null || true
+  fi
+  # network-state says OFF only when every network unit is inactive or
+  # failed; anything else, or no answer, counts as running.
+  network_marker="$(timeout 5 /usr/lib/beamo-wipe/net/network-state 2>/dev/null || true)"
+  case "$network_marker" in
+    BEAMO_WIPE_NETWORK_OFF) printf '%s\n' BEAMO_WIPE_NETWORK_OFF >/dev/ttyS0 2>/dev/null || true ;;
+    *) printf '%s\n' BEAMO_WIPE_NETWORK_RUNNING >/dev/ttyS0 2>/dev/null || true ;;
+  esac
   if [ "$UI_MODE" = accessible ]; then
     printf '%s\n' BEAMO_WIPE_UI_MODE=accessible >/dev/ttyS0 2>/dev/null || true
   fi

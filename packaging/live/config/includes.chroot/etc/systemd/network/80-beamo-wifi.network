@@ -1,0 +1,23 @@
+# Notion Ref 186: Wi-Fi joined through iwd (D186-1). IPv4 and IPv6 (D186-6).
+[Match]
+Type=wlan
+
+[Network]
+DHCP=yes
+IPv6AcceptRA=yes
+LinkLocalAddressing=ipv6
+LLMNR=no
+MulticastDNS=no
+
+[DHCPv4]
+# RFC 7844 anonymity profile: no hostname or stable client identifier.
+Anonymize=yes
+SendHostname=no
+
+[DHCPv6]
+# systemd 256+ reads this separately from [DHCPv4] and defaults it to yes;
+# 252 (bookworm) shares the [DHCPv4] setting and ignores this key.
+SendHostname=no
+
+[IPv6AcceptRA]
+UseDNS=yes

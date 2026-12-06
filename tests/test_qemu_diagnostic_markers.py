@@ -130,6 +130,7 @@ wait_for_qmp() { wait "$BIOS_PID"; }
 wait_for_marker() { :; }
 require_computer_check_marker() { :; }
 require_usb_layout_marker() { :; }
+require_network_off_marker() { :; }
 send_key_for_marker() { :; }
 drive_report_export() { :; }
 guest_confirmation_token() {

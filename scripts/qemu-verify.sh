@@ -529,24 +529,44 @@ for forbidden in nano less iproute2 pciutils usbutils eject gcc git; do
   fi
 done
 # Hardware support: the LTS 6.12 kernel, display/audio/USB firmware,
-# CPU microcode and console keymaps must all be installed. No radio firmware
-# package (firmware-misc-nonfree's few legacy radio files are documented).
+# CPU microcode and console keymaps must all be installed, plus the Wi-Fi
+# firmware of the main laptop vendors (Notion Ref 186, D186-3; used only by an
+# install journey). No catch-all firmware and no Bluetooth or modem stack.
 for required in console-data firmware-amd-graphics firmware-intel-graphics \
     firmware-nvidia-graphics firmware-misc-nonfree firmware-intel-misc \
     firmware-sof-signed firmware-intel-sound firmware-cirrus intel-microcode \
-    amd64-microcode; do
+    amd64-microcode firmware-iwlwifi firmware-atheros firmware-brcm80211 \
+    firmware-realtek firmware-mediatek; do
   if ! dpkg-query --admindir="$SQUASH_MOUNT/var/lib/dpkg" -W -f='${db:Status-Abbrev}' "$required" 2>/dev/null | grep -q '^ii'; then
     echo "hardware support package missing from ISO: $required" >&2
     exit 2
   fi
 done
-for radio in firmware-iwlwifi firmware-atheros firmware-brcm80211 firmware-realtek \
-    firmware-mediatek firmware-libertas; do
+for radio in firmware-libertas firmware-linux-nonfree firmware-linux bluez \
+    modemmanager network-manager wpasupplicant; do
   if dpkg-query --admindir="$SQUASH_MOUNT/var/lib/dpkg" -W -f='${db:Status-Abbrev}' "$radio" 2>/dev/null | grep -q '^ii'; then
-    echo "radio firmware present in ISO: $radio" >&2
+    echo "catch-all firmware or radio stack present in ISO: $radio" >&2
     exit 2
   fi
 done
+# Refs 186/187: /etc/resolv.conf is systemd-resolved's stub, so no name
+# resolves until an install journey starts resolved, and the build host's
+# resolver never ships.
+resolv_target="$(readlink "$SQUASH_MOUNT/etc/resolv.conf" || true)"
+if [[ "$resolv_target" != ../run/systemd/resolve/stub-resolv.conf ]]; then
+  echo "ISO /etc/resolv.conf is not systemd-resolved's stub: ${resolv_target:-not a symlink}" >&2
+  exit 2
+fi
+for leftover in .resolv.conf.systemd-resolved.bak resolv.conf.orig; do
+  if [[ -e "$SQUASH_MOUNT/etc/$leftover" || -L "$SQUASH_MOUNT/etc/$leftover" ]]; then
+    echo "build resolver left in ISO: /etc/$leftover" >&2
+    exit 2
+  fi
+done
+if [[ ! -x "$SQUASH_MOUNT/usr/lib/beamo-wipe/net/network-state" ]]; then
+  echo "ISO network-state is not executable; the boot network check cannot run" >&2
+  exit 2
+fi
 # The kernel is Debian 12's LTS-maintained 6.12 from bookworm-security, never
 # the stalled bookworm-backports build (~bpo) or a second kernel: the debsecan
 # gate below can then see every kernel fix Debian has published for it.
@@ -1274,6 +1294,27 @@ require_usb_layout_marker() {
   done
   echo "QEMU $label never reported $marker" >&2
   tr -d '\r' <"$serial" 2>/dev/null | grep -E '^BEAMO_WIPE_USB_LAYOUT_[A-Z]+$' >&2 || true
+  return 1
+}
+
+# Refs 186/187: every boot loads the firewall and starts no network service;
+# only an install journey may start one (D186-5).
+require_network_off_marker() {
+  local label="$1" serial lines
+  serial="$EVIDENCE_DIR/${label}-serial.txt"
+  for _attempt in $(seq 1 20); do
+    lines="$(tr -d '\r' <"$serial" 2>/dev/null || true)"
+    if grep -Fxq BEAMO_WIPE_NETWORK_RUNNING <<<"$lines"; then
+      break
+    fi
+    if grep -Fxq BEAMO_WIPE_FIREWALL_ACTIVE <<<"$lines" \
+      && grep -Fxq BEAMO_WIPE_NETWORK_OFF <<<"$lines"; then
+      printf 'QEMU %s booted with the firewall loaded and no network service\n' "$label" >&2
+      return 0
+    fi
+    sleep 1
+  done
+  echo "QEMU $label did not prove the firewall is loaded and the network is off" >&2
   return 1
 }
 
@@ -2024,6 +2065,7 @@ boot_probe() {
   fi
   require_computer_check_marker "$label"
   require_usb_layout_marker "$label"
+  require_network_off_marker "$label"
   if [[ "$exercise_export" == yes ]]; then
     drive_report_export "$label" "$qmp_socket" "$method_key" "$confirmation_token" "$done_limit" "$report_img"
   elif [[ "$exercise_export" == screen-awake ]]; then

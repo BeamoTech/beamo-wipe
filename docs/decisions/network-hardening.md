@@ -4,6 +4,9 @@
 > 2026-12-04 under the owner's delegation; see
 > [refs-184-198-decisions.md](refs-184-198-decisions.md). Where that record differs
 > from a recommendation below, that record wins. Build status is tracked there.
+> Part A is built: the boot-time nftables firewall
+> (`/usr/lib/beamo-wipe/net/firewall.nft`), no NTP, the clock floor
+> (`beamo-wipe-clock-floor`) and random hardware addresses.
 
 > **Status: PROPOSAL — design only, nothing adopted or built.** Prepared
 > 2026-11-19 by Claude (Opus 5.5) from the Notion Ref 187 title, the Ref 184

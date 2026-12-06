@@ -1,0 +1,25 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Notion Refs 186/187 (D186-5): is any network service running right now?
+#
+# Prints BEAMO_WIPE_NETWORK_OFF only when every unit below is inactive or
+# failed. Any other state (active, activating, reloading, deactivating) or a
+# state that cannot be read prints BEAMO_WIPE_NETWORK_RUNNING, so the QEMU
+# gate fails safe. A unit that is not installed reads as inactive.
+set -u
+
+for unit in iwd.service systemd-networkd.service systemd-networkd.socket \
+  systemd-networkd-wait-online.service \
+  systemd-resolved.service usbmuxd.service wpa_supplicant.service \
+  NetworkManager.service systemd-timesyncd.service
+do
+  state="$(systemctl show --property=ActiveState --value -- "$unit" 2>/dev/null)" || state=unknown
+  case "$state" in
+    inactive|failed) ;;
+    *)
+      echo BEAMO_WIPE_NETWORK_RUNNING
+      exit 0
+      ;;
+  esac
+done
+echo BEAMO_WIPE_NETWORK_OFF
