@@ -77,6 +77,10 @@ SYS_BLOCK = Path("/sys/class/block")
 PROC_EXT4 = Path("/proc/fs/ext4")
 _TOOL_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "MKE2FS_CONFIG": "/dev/null"}
 _TOOL_TIMEOUT_SECONDS = 900
+# The only tool exits that say something about the area itself:
+# e2fsck -n found errors it left uncorrected; mount(8) "mount failure".
+E2FSCK_ERRORS_LEFT = 4
+MOUNT_REFUSED = 32
 
 Runner = Callable[[Sequence[str]], int]
 
@@ -90,6 +94,8 @@ E_WRITTEN_NOT_DURABLE = "written_not_durable"
 E_ALREADY_MOUNTED = "already_mounted"
 E_UNSAFE_MOUNTPOINT = "unsafe_mountpoint"
 E_MOUNT_FAILED = "mount_failed"
+E_MOUNT_ERROR = "mount_error"
+E_CHECK_NOT_RUN = "check_not_run"
 E_MOUNT_NOT_VERIFIED = "mount_not_verified"
 E_NOT_MOUNTED = "not_mounted"
 E_UNEXPECTED_MOUNT = "unexpected_mount"
@@ -332,12 +338,22 @@ def check(
     target: Area, *, run: Runner = run_tool, mountinfo: Callable[[], str] = read_mountinfo,
     block: Callable[[str], bool] = is_block_device,
 ) -> bool:
-    """Read-only file-system check (e2fsck -n) of an unmounted area."""
+    """Read-only file-system check (e2fsck -n) of an unmounted area.
+
+    True when clean, False when e2fsck found errors (exit 4). Any other exit
+    (an operational error, a missing tool, a timeout) says nothing about the
+    area and raises check_not_run, so it can never lead to a re-create.
+    """
     if not block(target.device):
         raise AreaError(E_NOT_BLOCK_DEVICE)
     if _device_mounted(target.device, parse_mountinfo(mountinfo())):
         raise AreaError(E_ALREADY_MOUNTED)
-    return run(["e2fsck", "-f", "-n", "--", target.device]) == 0
+    code = run(["e2fsck", "-f", "-n", "--", target.device])
+    if code == 0:
+        return True
+    if code == E2FSCK_ERRORS_LEFT:
+        return False
+    raise AreaError(E_CHECK_NOT_RUN)
 
 
 def _prepare_mountpoint(mountpoint: Path) -> None:
@@ -393,14 +409,14 @@ def _mount(
     prepare(target.mountpoint)
     options = ",".join((*(("ro",) if read_only else ()), *MOUNT_FLAGS, MOUNT_DATA))
     argv = ["mount", "-t", "ext4", "-o", options, "--", target.device, str(target.mountpoint)]
-    if run(argv) != 0:
+    code = run(argv)
+    if code == MOUNT_REFUSED:
         raise AreaError(E_MOUNT_FAILED)
+    if code != 0:
+        raise AreaError(E_MOUNT_ERROR)  # permissions, a missing tool, a timeout: not the area
     entry = _mounted_at(target.mountpoint, parse_mountinfo(mountinfo()))
-    if (
-        not _verified(entry, target)
-        or (read_only and entry is not None and "ro" not in entry.options)
-        or MOUNT_DATA not in ext4_options(target.device)
-    ):
+    kernel = ext4_options(target.device)  # the file system's own state, "ro" or "rw" first
+    if not _verified(entry, target) or MOUNT_DATA not in kernel or (read_only and "ro" not in kernel):
         run(["umount", "--", str(target.mountpoint)])
         raise AreaError(E_MOUNT_NOT_VERIFIED)
 
@@ -458,10 +474,12 @@ def _healthy_after_replay(
 
     e2fsck -n never replays the journal, so first let the kernel do it with one
     verified read-only mount and unmount of this area (ext4 replays the
-    journal even on a read-only mount), then check again. Nothing else is
-    written. Only a refused mount leaves the area failed; any other problem
-    (a busy or unsafe mountpoint, a mount that cannot be verified, a changed
-    device) stops the re-create instead.
+    journal even on a read-only mount), then check again. No file is written;
+    the kernel itself writes only its journal recovery, orphan clean-up and
+    superblock. Only a mount that ext4 refused (mount exit 32) leaves the
+    area failed; any other problem (a busy or unsafe mountpoint, a mount
+    error, a mount that cannot be verified, a changed device) stops the
+    re-create instead.
     """
     try:
         _mount(target, run=run, mountinfo=mountinfo, block=block, prepare=prepare, live=live,
@@ -543,10 +561,17 @@ def recreate(
 @contextmanager
 def area_directory(
     target: Area, *, mountinfo: Callable[[], str] = read_mountinfo,
+    ext4_options: Optional[Callable[[str], frozenset[str]]] = None,
 ) -> Iterator[int]:
-    """A descriptor for the mounted area's root, proven to be that mount."""
+    """A descriptor for the mounted area's root, proven to be that mount.
+
+    The journal mode is proven again here, so a mount made by anything but
+    mount() (journal-less, or another default data= mode) is never used.
+    """
     entry = _mounted_at(target.mountpoint, parse_mountinfo(mountinfo()))
     if entry is None or not _verified(entry, target):
+        raise AreaError(E_NOT_MOUNTED)
+    if MOUNT_DATA not in (ext4_options or read_ext4_options)(target.device):
         raise AreaError(E_NOT_MOUNTED)
     try:
         fd = os.open(target.mountpoint, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)

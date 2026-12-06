@@ -94,6 +94,15 @@ def journaled(_device: str) -> frozenset[str]:
     return frozenset({"rw", "data=journal", "barrier", "user_xattr"})
 
 
+READ_EXT4_OPTIONS = A.read_ext4_options  # the real reader, before the fixture below
+
+
+@pytest.fixture(autouse=True)
+def _kernel_ext4_options(monkeypatch):
+    """File access re-proves the journal mode; nothing here is really mounted."""
+    monkeypatch.setattr(A, "read_ext4_options", journaled)
+
+
 def never(_path: str) -> bool:
     return False
 
@@ -304,10 +313,13 @@ def test_ext4_options_are_read_from_the_kernel_list(tmp_path):
     (proc / "sda2").mkdir(parents=True)
     # The kernel's format: one option per line, the data= mode always present.
     (proc / "sda2" / "options").write_text("rw\nbsddf\nbarrier\ndata=journal\ncommit=5\n", encoding="ascii")
-    assert "data=journal" in A.read_ext4_options("/dev/sda2", proc_root=proc)
-    assert A.read_ext4_options("/dev/sda3", proc_root=proc) == frozenset()
+    (proc / "nvme0n1p2").mkdir()
+    (proc / "nvme0n1p2" / "options").write_text("ro\nbarrier\ndata=journal\n", encoding="ascii")
+    assert "data=journal" in READ_EXT4_OPTIONS("/dev/sda2", proc_root=proc)
+    assert {"ro", "data=journal"} <= READ_EXT4_OPTIONS("/dev/nvme0n1p2", proc_root=proc)
+    assert READ_EXT4_OPTIONS("/dev/sda3", proc_root=proc) == frozenset()
     for bad in ("/dev/../sda2", "sda2", "/dev/sda2/../x", ""):
-        assert A.read_ext4_options(bad, proc_root=proc) == frozenset()
+        assert READ_EXT4_OPTIONS(bad, proc_root=proc) == frozenset()
 
 
 def test_mount_refuses_a_non_block_device_or_a_busy_area(tmp_path):
@@ -328,6 +340,11 @@ def test_mount_failure_is_reported(tmp_path):
     with pytest.raises(A.AreaError) as error:
         mount(target, run=Tools({"mount": 32}), mountinfo=lambda: "", block=always)
     assert error.value.code == A.E_MOUNT_FAILED
+    # Any other exit (permissions, a missing tool, a timeout) is not the area's doing.
+    for code in (1, 2, 127):
+        with pytest.raises(A.AreaError) as error:
+            mount(target, run=Tools({"mount": code}), mountinfo=lambda: "", block=always)
+        assert error.value.code == A.E_MOUNT_ERROR
 
 
 def test_mountpoint_must_be_a_private_empty_directory(tmp_path):
@@ -368,6 +385,11 @@ def test_check_is_read_only_and_refuses_a_mounted_area(tmp_path):
     assert A.check(target, run=tools, mountinfo=lambda: "", block=always) is True
     assert tools.calls == [["e2fsck", "-f", "-n", "--", "/dev/sda2"]]
     assert A.check(target, run=Tools({"e2fsck": 4}), mountinfo=lambda: "", block=always) is False
+    # Only "errors left uncorrected" means damage; an e2fsck that could not run says nothing.
+    for code in (1, 8, 16, 32, 127):
+        with pytest.raises(A.AreaError) as error:
+            A.check(target, run=Tools({"e2fsck": code}), mountinfo=lambda: "", block=always)
+        assert error.value.code == A.E_CHECK_NOT_RUN
     with pytest.raises(A.AreaError):
         A.check(target, run=tools, mountinfo=lambda: mountinfo_row("/dev/sda2", "/x"), block=always)
 
@@ -419,10 +441,15 @@ def test_recreate_of_an_intact_looking_area_needs_a_failed_check():
     assert corrupt.calls[2] == A.mkfs_argv(A.CACHE, "/dev/sda3")
 
 
-def _replay_tools(mountpoint: Path, *, clean_after_replay: bool):
-    """Fake tools: e2fsck -n fails until a mount has replayed the journal."""
-    table = {"text": "", "replayed": False, "formatted": False}
+def _replay_tools(mountpoint: Path, *, clean_after_replay: bool, second_check: int = 4):
+    """Fake tools: e2fsck -n fails until a mount has replayed the journal.
+
+    Returns the table, the calls, the runner and the kernel's per-file-system
+    options (ro or rw as last mounted).
+    """
+    table = {"text": "", "replayed": False, "formatted": False, "mode": "rw"}
     calls: list[list[str]] = []
+    checks = {"n": 0}
 
     def run(argv):
         argv = list(argv)
@@ -434,24 +461,33 @@ def _replay_tools(mountpoint: Path, *, clean_after_replay: bool):
             table["text"] = mountinfo_row("/dev/sda3", str(mountpoint), dev="8:3",
                                           options=f"{options.split(',')[0]},nosuid,nodev,noexec,noatime",
                                           super_options=options.split(",")[0])
+            table["mode"] = options.split(",")[0]
             table["replayed"] = True
         elif argv[0] == "umount":
             table["text"] = ""
         if argv[0] == "e2fsck":
-            return 0 if table["formatted"] or (table["replayed"] and clean_after_replay) else 4
+            checks["n"] += 1
+            if table["formatted"]:
+                return 0
+            if table["replayed"]:
+                return 0 if clean_after_replay else second_check
+            return 4
         return 0
 
-    return table, calls, run
+    def kernel(_device):
+        return frozenset({table["mode"], "data=journal"})
+
+    return table, calls, run, kernel
 
 
 def test_an_unreplayed_journal_is_not_damage(tmp_path, monkeypatch):
     """e2fsck -n skips journal recovery; one verified read-only mount replays it first."""
-    table, calls, run = _replay_tools(tmp_path / "cache", clean_after_replay=True)
+    table, calls, run, kernel = _replay_tools(tmp_path / "cache", clean_after_replay=True)
     cleaned = []
     monkeypatch.setattr(A, "clean_temporary", lambda *a, **k: cleaned.append(a) or 0)
     with pytest.raises(A.AreaError) as error:
         recreate(full(), BOOT, A.CACHE, consent(A.CACHE), run=run, mountinfo=lambda: table["text"],
-                 block=always, mount_root=tmp_path)
+                 block=always, mount_root=tmp_path, ext4_options=kernel)
     assert error.value.code == A.E_AREA_HEALTHY
     assert [call[0] for call in calls] == ["e2fsck", "mount", "umount", "e2fsck"]
     # Read-only: the kernel still replays the journal, and nothing else is written.
@@ -472,11 +508,33 @@ def test_a_replay_mount_that_is_not_read_only_is_refused(tmp_path):
 
 
 def test_a_replay_still_failing_its_check_allows_the_re_create(tmp_path):
-    table, calls, run = _replay_tools(tmp_path / "cache", clean_after_replay=False)
+    table, calls, run, kernel = _replay_tools(tmp_path / "cache", clean_after_replay=False)
     assert recreate(full(), BOOT, A.CACHE, consent(A.CACHE), run=run, mountinfo=lambda: table["text"],
-                    block=always, mount_root=tmp_path) == "/dev/sda3"
+                    block=always, mount_root=tmp_path, ext4_options=kernel) == "/dev/sda3"
     assert [call[0] for call in calls] == [
         "e2fsck", "mount", "umount", "e2fsck", "mkfs.ext4", "tune2fs", "e2fsck"]
+
+
+@pytest.mark.parametrize("second_check", [8, 127])
+def test_a_check_that_cannot_run_after_the_replay_never_formats(tmp_path, second_check):
+    """A healthy area replayed cleanly, then e2fsck hit an operational error or timed out."""
+    table, calls, run, kernel = _replay_tools(tmp_path / "cache", clean_after_replay=False,
+                                              second_check=second_check)
+    with pytest.raises(A.AreaError) as error:
+        recreate(full(), BOOT, A.CACHE, consent(A.CACHE), run=run, mountinfo=lambda: table["text"],
+                 block=always, mount_root=tmp_path, ext4_options=kernel)
+    assert error.value.code == A.E_CHECK_NOT_RUN
+    assert [call[0] for call in calls] == ["e2fsck", "mount", "umount", "e2fsck"]
+
+
+def test_a_replay_mount_the_kernel_does_not_show_read_only_is_refused(tmp_path):
+    """A read-only flag on the mount alone is not enough: the file system itself must be ro."""
+    table, calls, run, _kernel = _replay_tools(tmp_path / "cache", clean_after_replay=True)
+    with pytest.raises(A.AreaError) as error:
+        recreate(full(), BOOT, A.CACHE, consent(A.CACHE), run=run, mountinfo=lambda: table["text"],
+                 block=always, mount_root=tmp_path, ext4_options=journaled)  # the kernel says rw
+    assert error.value.code == A.E_MOUNT_NOT_VERIFIED
+    assert [call[0] for call in calls] == ["e2fsck", "mount", "umount"]
 
 
 def _unsafe(_mountpoint: Path) -> None:
@@ -494,10 +552,16 @@ def _unsafe(_mountpoint: Path) -> None:
         ({"ext4_options": lambda device: frozenset()}, A.E_MOUNT_NOT_VERIFIED),
         # The device changed between the first check and the replay mount.
         ({"live": (lambda answers: lambda target: next(answers))(iter([True, False]))}, A.E_DEVICE_CHANGED),
+        # mount itself could not run (permissions, a missing tool, a timeout).
+        ({"tools": {"e2fsck": 4, "mount": 1}}, A.E_MOUNT_ERROR),
+        ({"tools": {"e2fsck": 4, "mount": 127}}, A.E_MOUNT_ERROR),
+        # The first e2fsck could not run at all: nothing is known about the area.
+        ({"tools": {"e2fsck": 8}}, A.E_CHECK_NOT_RUN),
     ],
 )
 def test_only_a_refused_replay_mount_counts_as_a_failed_area(kw, code):
-    tools = Tools({"e2fsck": 4})
+    kw = dict(kw)
+    tools = Tools(kw.pop("tools", {"e2fsck": 4}))
     kw.setdefault("mountinfo", lambda: "")
     with pytest.raises(A.AreaError) as error:
         recreate(full(), BOOT, A.CACHE, consent(A.CACHE), run=tools, block=always, **kw)
@@ -782,6 +846,27 @@ def test_io_requires_the_verified_mount(tmp_path):
             A.write_file(target, "x", b"x", mountinfo=lambda row=row: row)
         assert error.value.code == A.E_NOT_MOUNTED
     assert os.listdir(target.mountpoint) == []
+
+
+@pytest.mark.parametrize(
+    "kernel",
+    [
+        frozenset({"rw", "data=ordered"}),  # another default mode: the mount table shows no data=
+        frozenset({"rw"}),  # journal-less: no data= anywhere
+        frozenset(),  # /proc unreadable
+    ],
+)
+def test_io_requires_the_journal_mode_from_the_kernel(tmp_path, monkeypatch, kernel):
+    """A mount that mount() did not make, with no data= in the mount table, is never used."""
+    target, table = _mounted(tmp_path)
+    asked = []
+    monkeypatch.setattr(A, "read_ext4_options", lambda device: asked.append(device) or kernel)
+    with pytest.raises(A.AreaError) as error:
+        A.write_file(target, "x", b"x", mountinfo=table)
+    assert error.value.code == A.E_NOT_MOUNTED
+    assert asked == ["/dev/sda2"] and os.listdir(target.mountpoint) == []
+    with A.area_directory(target, mountinfo=table, ext4_options=journaled):
+        pass  # the same mount, proven journaled, is used
 
 
 def test_a_power_cut_leftover_never_blocks_a_write_and_is_cleaned(tmp_path, monkeypatch):
